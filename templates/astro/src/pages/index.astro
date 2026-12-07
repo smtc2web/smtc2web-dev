@@ -1,0 +1,69 @@
+---
+// Astro 页面在构建期渲染一次，播放数据需要放到浏览器端获取。
+import "../style.css";
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>smtc2web 主题</title>
+  </head>
+  <body>
+    <main class="card">
+      <div class="cover">
+        <img id="cover" alt="专辑封面" style="display: none" />
+        <div class="cover-fallback" id="cover-fallback">♪</div>
+      </div>
+
+      <section class="info">
+        <h1 class="title" id="title">等待播放</h1>
+        <p class="artist" id="artist">—</p>
+        <p class="album" id="album">—</p>
+
+        <div class="progress">
+          <span class="time" id="position">0:00</span>
+          <div class="track"><div class="bar" id="bar"></div></div>
+          <span class="time" id="duration">0:00</span>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      import { PLACEHOLDER, applyFontFamily, watchNow } from "/src/lib/smtc2web";
+
+      const $ = (id: string) => document.getElementById(id)!;
+      const cover = $("cover") as HTMLImageElement;
+      const coverFallback = $("cover-fallback");
+
+      watchNow((now) => {
+        if (!now) {
+          $("title").textContent = "等待播放";
+          $("artist").textContent = PLACEHOLDER;
+          $("album").textContent = PLACEHOLDER;
+          cover.style.display = "none";
+          coverFallback.style.display = "grid";
+          return;
+        }
+
+        applyFontFamily(now.font_family);
+        $("title").textContent = now.title || "等待播放";
+        $("artist").textContent = now.artist || PLACEHOLDER;
+        $("album").textContent = now.album || PLACEHOLDER;
+        $("position").textContent = now.position || "0:00";
+        $("duration").textContent = now.duration || "0:00";
+        $("bar").style.width = `${now.pct ?? 0}%`;
+
+        // 用 CSS 的 display 控制显隐：class 里的 display 会盖掉 [hidden]。
+        if (now.album_art) {
+          cover.src = now.album_art;
+          cover.style.display = "block";
+          coverFallback.style.display = "none";
+        } else {
+          cover.style.display = "none";
+          coverFallback.style.display = "grid";
+        }
+      });
+    </script>
+  </body>
+</html>

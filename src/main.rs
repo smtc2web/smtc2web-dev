@@ -1,9 +1,10 @@
 mod framework;
+mod init;
 mod media;
 mod proxy;
 mod server;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,32 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
+
+/// 判断 PATH 中是否有可执行文件（用于生成 README 里的包管理器命令）。
+pub fn has_command(name: &str) -> bool {
+    let path = match std::env::var_os("PATH") {
+        Some(p) => p,
+        None => return false,
+    };
+    let exts: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+            .split(';')
+            .map(|s| s.to_ascii_lowercase())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    std::env::split_paths(&path).any(|dir| {
+        let base = dir.join(name);
+        if base.is_file() {
+            return true;
+        }
+        exts.iter().any(|ext| {
+            dir.join(format!("{}{}", name, ext)).is_file()
+        })
+    })
+}
 
 /* ======================== 日志宏（仅 stderr，不落文件） ======================== */
 
@@ -70,9 +97,28 @@ pub static CURRENT_APP_DISPLAY_NAME: LazyLock<Mutex<String>> =
 #[command(
     name = "smtc2web-dev",
     version,
-    about = "smtc2web 主题命令行 Web 预览服务器"
+    about = "smtc2web 主题命令行工具：预览服务器与项目初始化",
+    // 直接运行 `smtc2web-dev <目录>` 时是预览服务器；子命令是可选的。
+    subcommand_negates_reqs = true,
+    args_conflicts_with_subcommands = true
 )]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    #[command(flatten)]
+    serve: ServeArgs,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// 用主流前端框架初始化一个 smtc2web 主题项目
+    Init(InitArgs),
+}
+
+/// 预览服务器参数。
+#[derive(Parser)]
+struct ServeArgs {
     /// 监听端口
     #[arg(short = 'P', long, default_value_t = 3031)]
     port: u16,
@@ -105,6 +151,69 @@ struct Cli {
     #[arg(default_value = ".")]
     path: PathBuf,
 }
+
+/// `init` 子命令参数。
+#[derive(Parser)]
+#[command(
+    about = "用主流前端框架初始化一个 smtc2web 主题项目",
+    after_help = INIT_AFTER_HELP
+)]
+pub struct InitArgs {
+    /// 框架模板（省略时用 vue）
+    #[arg(
+        value_name = "FRAMEWORK",
+        value_parser = ["vue", "react", "svelte", "next", "astro", "nuxt"]
+    )]
+    template: Option<String>,
+
+    /// 项目目录（默认为当前目录）
+    #[arg(value_name = "DIR")]
+    path: Option<PathBuf>,
+
+    /// 主题名写入 theme.toml 的 name 字段
+    #[arg(long)]
+    name: Option<String>,
+
+    /// 主题作者，默认取当前系统用户名
+    #[arg(long)]
+    author: Option<String>,
+
+    /// 不执行框架脚手架，只生成 smtc2web 主题文件
+    #[arg(long)]
+    no_scaffold: bool,
+
+    /// 在目标目录内直接执行脚手架（目录里的已有文件不会被删除）
+    #[arg(long)]
+    in_place: bool,
+
+    /// 覆盖已存在的示例文件（覆盖前会备份到 .smtc2web-init-backup/）
+    #[arg(long)]
+    overwrite: bool,
+
+    /// 初始化完成后立即启动预览服务器
+    #[arg(long)]
+    dev: bool,
+
+    /// 直接传给脚手架命令的额外参数，用 `--` 分隔
+    #[arg(last = true, value_name = "ARGS")]
+    extra_args: Vec<String>,
+}
+
+const INIT_AFTER_HELP: &str = "\
+框架模板:
+  vue      Vue 3 + Vite（默认）
+  react    React + Vite
+  svelte   Svelte + Vite
+  next     Next.js（App Router）
+  astro    Astro
+  nuxt     Nuxt
+
+示例:
+  smtc2web-dev init                        在当前目录生成 Vue 主题
+  smtc2web-dev init react my-theme         在新目录 my-theme 中生成 React 主题
+  smtc2web-dev init next --name 我的主题    指定写入 theme.toml 的主题名
+  smtc2web-dev init vue . --in-place       在已有 Vite 项目中补全主题文件
+  smtc2web-dev init --dev                  初始化并立即启动预览服务器";
 
 /* ======================== 主题信息 ======================== */
 
@@ -190,9 +299,132 @@ async fn wait_child(dev: &mut Option<framework::DevServer>) {
 
 /* ======================== 主入口（移植自 dev.rs run） ======================== */
 
-#[tokio::main]
-async fn main() {
-    let args = Cli::parse();
+fn main() {
+    let cli = Cli::parse();
+
+    // 预览服务器需要 tokio 运行时；init 本身是同步的，但它的 `--dev` 会启动服务器，
+    // 因此在 init 分支里按需创建运行时（不能嵌套在已有运行时里）。
+    match cli.command {
+        Some(Command::Init(args)) => run_init(args),
+        None => run_server(cli.serve),
+    }
+}
+
+/// 在独立的 tokio 运行时上启动预览服务器并阻塞到它退出。
+fn run_server(args: ServeArgs) {
+    let rt = tokio::runtime::Runtime::new().expect("无法创建 tokio 运行时");
+    rt.block_on(serve(args));
+}
+
+/// 执行 `init`：生成主题项目，可选地初始化后直接启动预览。
+fn run_init(args: InitArgs) {
+    let template_id = args.template.as_deref().unwrap_or("vue");
+    let Some(template) = init::Template::by_id(template_id) else {
+        eprintln!("错误: 未知的框架模板 '{}'", template_id);
+        std::process::exit(2);
+    };
+
+    let dir = args.path.unwrap_or_else(|| PathBuf::from("."));
+    let overwrite: Vec<&'static str> = if args.overwrite {
+        template.files.iter().map(|f| f.path).collect()
+    } else {
+        Vec::new()
+    };
+
+    println!("smtc2web-dev init - 初始化 {} 主题", template.id);
+    println!("  目录: {}", dir.display());
+    println!();
+
+    let result = init::run(
+        &dir,
+        &init::InitOptions {
+            template,
+            name: args.name.as_deref(),
+            author: args.author.as_deref(),
+            overwrite: &overwrite,
+            in_place: args.in_place,
+            no_scaffold: args.no_scaffold,
+            extra_args: &args.extra_args,
+        },
+    );
+
+    let outcome = match result {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!();
+            eprintln!("错误: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    println!();
+    println!("{} 主题初始化完成", "=".repeat(40));
+    println!("  目录:   {}", outcome.dir.display());
+    println!("  框架:   {}", outcome.template.id);
+    println!(
+        "  脚手架: {}",
+        if outcome.scaffolded {
+            "已生成"
+        } else {
+            "未执行（仅补全 smtc2web 主题文件）"
+        }
+    );
+    println!("  文件:   {} 个", outcome.written.len());
+    if !outcome.overwritten.is_empty() {
+        println!("  覆盖:   {} 个文件", outcome.overwritten.len());
+        for path in &outcome.overwritten {
+            println!("          - {}", path);
+        }
+    }
+    if let Some(backup) = &outcome.backup_dir {
+        println!("  备份:   原文件已备份到 {}", backup.display());
+    }
+    println!();
+    println!("下一步:");
+    if !outcome.scaffolded && !args.no_scaffold {
+        println!("  1. 手动执行脚手架命令（见上方日志），或重新运行本命令");
+        println!("  2. 安装依赖并启动预览:");
+    } else {
+        println!("  1. 安装依赖并启动预览:");
+    }
+    println!("       cd {}", outcome.dir.display());
+    println!("       {}", package_manager_commands().1);
+    println!("       smtc2web-dev --dev");
+
+    if args.dev {
+        println!();
+        println!("--dev 已指定，正在启动预览服务器...");
+        run_server(ServeArgs {
+            port: 3031,
+            host: "127.0.0.1".to_string(),
+            no_open: false,
+            vite: false,
+            vite_port: 5173,
+            framework: "auto".to_string(),
+            process_filter: None,
+            path: outcome.dir,
+        });
+    }
+}
+
+/// 推断用户常用的包管理器，返回 `(命令名, 安装命令)`。
+pub fn package_manager_commands() -> (&'static str, &'static str) {
+    static CMD: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
+    *CMD.get_or_init(|| {
+        const CANDIDATES: [(&str, &str); 4] = [
+            ("pnpm", "pnpm install"),
+            ("yarn", "yarn install"),
+            ("bun", "bun install"),
+            ("npm", "npm install"),
+        ];
+        CANDIDATES
+            .into_iter()
+            .find(|(cmd, _)| has_command(cmd))
+            .unwrap_or(("npm", "npm install"))
+    })
+}
+
+async fn serve(args: ServeArgs) {
     println!("smtc2web-dev - 主题开发服务器");
 
     // 1. 验证主题目录

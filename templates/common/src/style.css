@@ -1,0 +1,135 @@
+/*
+ * smtc2web 主题基础样式
+ *
+ * 主题会作为 OBS 浏览器源里的浮层显示，所以这里：
+ * - 背景透明，方便叠在直播画面上；
+ * - 去掉滚动条与边距，让元素贴合浏览器源尺寸。
+ */
+
+:root {
+  /* smtc2web 会把用户选择的字体写进 --smtc-font-family */
+  --smtc-font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --smtc-accent: #1db954;
+  --smtc-text: #ffffff;
+  --smtc-muted: rgba(255, 255, 255, 0.7);
+  --smtc-radius: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* 让 hidden 属性优先于 .cover img { display: block } 这类规则。 */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  font-family: var(--smtc-font-family);
+  color: var(--smtc-text);
+}
+
+body {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  width: min(560px, 100%);
+  padding: 20px;
+  border-radius: var(--smtc-radius);
+  background: rgba(18, 18, 18, 0.82);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.cover {
+  flex: 0 0 auto;
+  width: 120px;
+  height: 120px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #2a2a2a;
+}
+
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 44px;
+  color: var(--smtc-muted);
+}
+
+.info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artist {
+  margin: 0 0 2px;
+  color: var(--smtc-muted);
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.album {
+  margin: 0 0 14px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--smtc-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.track {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--smtc-accent);
+  transition: width 0.2s linear;
+}
