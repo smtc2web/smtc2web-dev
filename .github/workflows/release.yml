@@ -1,15 +1,20 @@
 name: Release
 
-# 推送 v* 标签时：跨平台构建 release 二进制 -> 发布到 npm registry 与 crates.io。
+# 推送 v* 标签，或在 Actions 页面手动触发（workflow_dispatch）时：
+# 跨平台构建 release 二进制 -> 发布到 npm registry 与 crates.io。
+#
+# 两个发布步骤都是幂等的：某个版本已经存在于对应 registry 时自动跳过，
+# 因此发布中断后可以安全重跑。
 #
 # 前置条件：
 #   1. 仓库 Secrets 里配置 NPM_TOKEN（对 @smtc2web 作用域有发布权限的 automation token）；
 #   2. 仓库 Secrets 里配置 CARGO_REGISTRY_TOKEN（crates.io 的 API token）；
-#   3. 发布前把 Cargo.toml / Cargo.lock 的版本与标签保持一致（工作流会校验）。
+#   3. 发布前把 Cargo.toml / Cargo.lock 的版本与标签保持一致（标签触发时会校验）。
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -82,24 +87,46 @@ jobs:
         with:
           path: artifacts
           pattern: binary-*
+      - name: 解析版本（标签触发时校验与 Cargo.toml 一致）
+        id: ver
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "${tag}" != "${version}" ]; then
+              echo "::error::标签版本 ${tag} 与 Cargo.toml ${version} 不一致，拒绝发布"
+              exit 1
+            fi
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: 组装 npm 包
         env:
-          NPM_VERSION: ${{ github.ref_name }}
+          NPM_VERSION: ${{ steps.ver.outputs.version }}
         run: node scripts/npm-assemble.mjs
-      - name: 发布到 npm
+      - name: 发布到 npm（已存在则跳过）
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          # 先发布平台包，再发布主包，保证主包安装时依赖已就绪。
-          for p in linux-x64 linux-arm64 win32-x64 win32-arm64; do
-            echo "::group::publish @smtc2web/dev-$p"
-            npm publish "npm-dist/pkg-$p" --access public --provenance
+          version="${{ steps.ver.outputs.version }}"
+          publish() {
+            local dir="$1" pkg="$2"
+            if npm view "${pkg}@${version}" version >/dev/null 2>&1; then
+              echo "${pkg}@${version} 已存在，跳过"
+              return
+            fi
+            echo "::group::publish ${pkg}@${version}"
+            # 在包目录内发布：避免 npm 把相对路径误判成 owner/repo 的 GitHub 简写。
+            ( cd "${dir}" && npm publish --access public --provenance )
             echo "::endgroup::"
-          done
-          echo "::group::publish @smtc2web/dev"
-          npm publish "npm-dist/main" --access public --provenance
-          echo "::endgroup::"
+          }
+          # 先发布平台包，再发布主包，保证主包安装时依赖已就绪。
+          publish "npm-dist/pkg-linux-x64" "@smtc2web/dev-linux-x64"
+          publish "npm-dist/pkg-linux-arm64" "@smtc2web/dev-linux-arm64"
+          publish "npm-dist/pkg-win32-x64" "@smtc2web/dev-win32-x64"
+          publish "npm-dist/pkg-win32-arm64" "@smtc2web/dev-win32-arm64"
+          publish "npm-dist/main" "@smtc2web/dev"
 
   publish-crate:
     name: publish (crates.io)
@@ -112,19 +139,28 @@ jobs:
       # cargo publish 默认会编译打包后的 crate 做校验，Linux 需要媒体相关系统库。
       - name: 安装 Linux 构建依赖
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
-      - name: 校验版本与标签一致
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: 解析版本（标签触发时校验与 Cargo.toml 一致）
+        id: ver
         run: |
           set -euo pipefail
-          tag_version="${TAG#v}"
-          crate_version="$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
-          echo "标签版本: ${tag_version} / Cargo.toml: ${crate_version}"
-          if [ "${tag_version}" != "${crate_version}" ]; then
-            echo "::error::标签版本与 Cargo.toml 版本不一致，拒绝发布"
-            exit 1
+          version="$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "${tag}" != "${version}" ]; then
+              echo "::error::标签版本 ${tag} 与 Cargo.toml ${version} 不一致，拒绝发布"
+              exit 1
+            fi
           fi
-      - name: 发布到 crates.io
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: 发布到 crates.io（已存在则跳过）
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --locked
+        run: |
+          set -euo pipefail
+          version="${{ steps.ver.outputs.version }}"
+          code="$(curl -s -o /dev/null -w '%{http_code}' "https://crates.io/api/v1/crates/smtc2web-dev/${version}")"
+          if [ "${code}" = "200" ]; then
+            echo "smtc2web-dev ${version} 已存在于 crates.io，跳过发布"
+          else
+            cargo publish --locked
+          fi
