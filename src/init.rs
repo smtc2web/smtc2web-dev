@@ -443,14 +443,37 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         log_warn!("调整 package.json 失败: {}", e);
     }
 
-    // 5. 生成 README（已有项目且已有 README 时保留用户的）。
+    // 5. 写入 .gitignore，忽略依赖、构建产物和源码地图（脚手架生成的会合并进去）。
+    //    `--overwrite` 明确要求覆盖时，和其他文件一样先备份原文件。
+    let mut written_gitignore = false;
+    let gitignore = dir.join(".gitignore");
+    let replace_gitignore = overwrite.contains(&".gitignore");
+    if replace_gitignore && gitignore.exists() {
+        let backup_path = backup_root.join(".gitignore");
+        if let Some(parent) = backup_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&gitignore, &backup_path)
+            .map_err(|e| format!("备份 .gitignore 失败: {}", e))?;
+        overwritten.push(".gitignore");
+    }
+    match merge_gitignore(&gitignore, replace_gitignore) {
+        Ok(true) => written_gitignore = true,
+        Ok(false) => {}
+        Err(e) => log_warn!("更新 .gitignore 失败: {}", e),
+    }
+
+    // 6. 生成 README（已有项目且已有 README 时保留用户的）。
     let readme = dir.join("README.md");
     if !readme.exists() || !had_existing_project {
         let _ = std::fs::write(&readme, render_theme_readme(template, &vars));
         written.push("README.md");
     }
+    if written_gitignore {
+        written.push(".gitignore");
+    }
 
-    // 6. 清理没有产生备份的空备份目录。
+    // 7. 清理没有产生备份的空备份目录。
     let backup_dir = if overwritten.is_empty() {
         let _ = std::fs::remove_dir_all(backup_root.parent().unwrap_or(&backup_root));
         None
@@ -686,6 +709,64 @@ fn normalize_package_name(name: &str) -> String {
     }
 }
 
+/* ======================== .gitignore ======================== */
+
+/// 主题项目的 .gitignore 模板。
+const GITIGNORE_TEMPLATE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/templates/common/gitignore"
+));
+
+/// 把主题需要的忽略规则合并进 `.gitignore`。
+///
+/// 脚手架一般已经生成了 `.gitignore`（含 `node_modules`、`dist` 等），
+/// 所以只追加缺失的规则，不覆盖用户自己的内容；`replace` 为 true 时整体替换。
+///
+/// 返回是否实际写入了文件（需要写才返回 true）。
+fn merge_gitignore(path: &Path, replace: bool) -> Result<bool, String> {
+    let content = if replace {
+        GITIGNORE_TEMPLATE.to_string()
+    } else {
+        let existing = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("读取 {} 失败: {}", path.display(), e)),
+        };
+        let mut out = existing.clone();
+        let mut appended = Vec::new();
+        // 脚手架常写 `node_modules`，模板写 `node_modules/`，比较时忽略结尾斜杠。
+        let normalize = |line: &str| line.trim().trim_end_matches('/').to_string();
+        for rule in GITIGNORE_TEMPLATE.lines() {
+            let trimmed = rule.trim();
+            // 空行、注释、节标题不参与去重比较。
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if existing.lines().any(|line| normalize(line) == normalize(trimmed)) {
+                continue;
+            }
+            appended.push(rule);
+        }
+        if appended.is_empty() {
+            return Ok(false);
+        }
+        if !out.is_empty() {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push('\n');
+        }
+        out.push_str("# smtc2web 主题\n");
+        for rule in appended {
+            out.push_str(rule);
+            out.push('\n');
+        }
+        out
+    };
+    std::fs::write(path, content).map_err(|e| format!("写入 {} 失败: {}", path.display(), e))?;
+    Ok(true)
+}
+
 /* ======================== 渲染 ======================== */
 
 fn render(src: &str, vars: &[(&str, &str)]) -> String {
@@ -846,6 +927,19 @@ fn render_theme_readme(template: &'static Template, vars: &[(&str, &str)]) -> St
             .unwrap_or_default()
     };
     let (pm_run, pm_install) = crate::package_manager_commands();
+    // README 里的示例文件名与 `smtc2web-dev bundle` 的默认输出一致：主题名只保留安全字符。
+    let slug: String = get("name")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches(['.', ' ', '-']);
+    let slug = if slug.is_empty() { "theme" } else { slug };
 
     format!(
         r#"# {name}
@@ -881,10 +975,22 @@ smtc2web-dev --dev
 
 ## 发布
 
-把整个目录（含构建产物）打包成 ZIP 上传到 smtc2web 的主题页，
-或者推送到 Git 仓库后用主题页的「从 Git 安装」功能安装。
+先把构建产物（Vite 是 `dist/`，Next 是 `out/`，Nuxt 是 `.output/public/`）
+打包成 ZIP：
+
+```bash
+smtc2web-dev bundle dist              # 输出 {slug}-<版本>.zip
+smtc2web-dev bundle dist -o build/    # 输出到 build/ 目录
+```
+
+打包时会自动排除 `node_modules/`、source map、锁文件等开发期文件；
+需要自定义时可在主题根目录放一个 `.smtc2web-bundle.toml`。
+
+上传 ZIP 到 smtc2web 的主题页，或者推送到 Git 仓库后用主题页的
+「从 Git 安装」功能安装。
 "#,
         name = get("name"),
+        slug = slug,
         install = pm_install,
         run = pm_run,
         doc = template.doc,
@@ -1187,6 +1293,59 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("src/App.vue")).unwrap(), "USER");
         assert!(outcome.written.contains(&"theme.toml"));
         assert!(!outcome.written.contains(&"src/App.vue"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gitignore_is_created_with_theme_rules() {
+        let dir = temp_dir("gitignore-new");
+        let outcome = run(
+            &dir,
+            &InitOptions {
+                template: Template::by_id("vue").unwrap(),
+                name: None,
+                author: None,
+                overwrite: &[],
+                in_place: true,
+                no_scaffold: true,
+                extra_args: &[],
+            },
+        )
+        .unwrap();
+        assert!(outcome.written.contains(&".gitignore"));
+        let content = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        for rule in ["node_modules/", "dist/", ".env", ".smtc2web-init-backup/"] {
+            assert!(content.lines().any(|l| l.trim() == rule), "缺少规则 {}", rule);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gitignore_merges_without_touching_user_rules() {
+        let dir = temp_dir("gitignore-merge");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".gitignore"), "node_modules\nmy-secret.txt\n").unwrap();
+
+        assert!(merge_gitignore(&dir.join(".gitignore"), false).unwrap());
+        let content = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert!(content.starts_with("node_modules\nmy-secret.txt\n"), "用户内容必须保留在最前面");
+        assert!(content.contains("dist/"));
+        assert_eq!(
+            content.matches("node_modules").count(),
+            1,
+            "已存在的规则不应重复追加"
+        );
+
+        // 再次执行不应产生变化（即使脚手架用的是不带 `/` 的写法）。
+        let before = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        merge_gitignore(&dir.join(".gitignore"), false).unwrap();
+        assert_eq!(before, std::fs::read_to_string(dir.join(".gitignore")).unwrap());
+
+        // replace 时整体替换。
+        merge_gitignore(&dir.join(".gitignore"), true).unwrap();
+        let replaced = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert!(!replaced.contains("my-secret.txt"));
+        assert!(replaced.contains("dist/"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

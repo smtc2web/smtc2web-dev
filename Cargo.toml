@@ -1,6 +1,6 @@
 [package]
 name = "smtc2web-dev"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Command-line web preview server for smtc2web themes"
 license = "MIT"
@@ -32,6 +32,8 @@ tokio = { version = "1", features = [
 tokio-stream = { version = "0.1", features = ["sync", "time"] }
 toml = "0.8"
 toml_edit = "0.22"
+# bundle 子命令打包主题用的压缩库：只开 deflate，避免引入 bzip2/zstd 等 C 依赖。
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "windows")'.dependencies.windows]
 features = [

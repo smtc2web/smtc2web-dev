@@ -1,5 +1,7 @@
+mod bundle;
 mod framework;
 mod init;
+mod mcp;
 mod media;
 mod proxy;
 mod server;
@@ -97,7 +99,7 @@ pub static CURRENT_APP_DISPLAY_NAME: LazyLock<Mutex<String>> =
 #[command(
     name = "smtc2web-dev",
     version,
-    about = "smtc2web 主题命令行工具：预览服务器与项目初始化",
+    about = "smtc2web 主题命令行工具：预览服务器、项目初始化与打包",
     // 直接运行 `smtc2web-dev <目录>` 时是预览服务器；子命令是可选的。
     subcommand_negates_reqs = true,
     args_conflicts_with_subcommands = true
@@ -114,6 +116,12 @@ struct Cli {
 enum Command {
     /// 用主流前端框架初始化一个 smtc2web 主题项目
     Init(InitArgs),
+
+    /// 把构建好的主题目录打包成可上传的 zip 主题文件
+    Bundle(BundleArgs),
+
+    /// 启动 MCP（Model Context Protocol）服务端（stdio），供 AI 客户端调用
+    Mcp(mcp::McpArgs),
 }
 
 /// 预览服务器参数。
@@ -215,9 +223,53 @@ const INIT_AFTER_HELP: &str = "\
   smtc2web-dev init vue . --in-place       在已有 Vite 项目中补全主题文件
   smtc2web-dev init --dev                  初始化并立即启动预览服务器";
 
+/// `bundle` 子命令参数。
+#[derive(Parser)]
+#[command(
+    about = "把构建好的主题目录打包成可上传的 zip 主题文件",
+    after_help = BUNDLE_AFTER_HELP
+)]
+pub struct BundleArgs {
+    /// 主题目录（需包含 theme.toml，通常是项目构建后的 dist/ 等目录）
+    #[arg(value_name = "DIR", default_value = ".")]
+    path: PathBuf,
+
+    /// 输出的 zip 文件（省略时为主题名-版本.zip；以 .zip 结尾时视作文件，否则视作目录）
+    #[arg(short, long, value_name = "PATH")]
+    output: Option<PathBuf>,
+
+    /// 覆盖已存在的输出文件
+    #[arg(long)]
+    force: bool,
+
+    /// 额外排除的 glob 模式（相对主题目录，可重复，例如 --exclude "*.map"）
+    #[arg(long, value_name = "GLOB")]
+    exclude: Vec<String>,
+
+    /// 不排除任何文件，保留点文件和常见开发产物
+    #[arg(long)]
+    no_default_excludes: bool,
+}
+
+const BUNDLE_AFTER_HELP: &str = "\
+始终排除: .smtc2web-init-backup/、.smtc2web-bundle.toml
+默认排除（--no-default-excludes 可关闭）:
+  .git/  .github/  node_modules/  .DS_Store  Thumbs.db
+  *.map  package.json  package-lock.json  yarn.lock  pnpm-lock.yaml  bun.lock  bun.lockb
+
+在主题目录放一个 .smtc2web-bundle.toml 可以自定义排除规则:
+  exclude = [\"*.ts\", \"src\"]   # 额外排除（glob）
+  no_default_excludes = true    # 可选：关闭默认排除
+
+示例:
+  smtc2web-dev bundle                    打包当前目录
+  smtc2web-dev bundle dist               打包 dist 目录
+  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>-<版本>.zip
+  smtc2web-dev bundle dist --force       覆盖已存在的 zip";
+
 /* ======================== 主题信息 ======================== */
 
-fn parse_theme_info(theme_dir: &Path) -> Option<(String, String, String)> {
+pub(crate) fn parse_theme_info(theme_dir: &Path) -> Option<(String, String, String)> {
     let theme_toml = theme_dir.join("theme.toml");
     let content = std::fs::read_to_string(&theme_toml).ok()?;
     let toml_value: toml::Value = toml::from_str(&content).ok()?;
@@ -246,7 +298,7 @@ fn parse_theme_info(theme_dir: &Path) -> Option<(String, String, String)> {
 }
 
 /// 复用 smtc2web 主程序的进程过滤规则（只读这一个字段，不移植整个 config.rs）
-fn config_process_filter() -> Option<String> {
+pub(crate) fn config_process_filter() -> Option<String> {
     let path = dirs::config_dir()?.join("smtc2web").join("config.toml");
     let content = std::fs::read_to_string(path).ok()?;
     let value: toml::Value = toml::from_str(&content).ok()?;
@@ -258,7 +310,7 @@ fn config_process_filter() -> Option<String> {
 
 /* ======================== 媒体线程（移植自 dev.rs dev_media_worker） ======================== */
 
-fn media_worker(state: Shared, process_filter: String) {
+pub(crate) fn media_worker(state: Shared, process_filter: String) {
     #[cfg(target_os = "windows")]
     {
         if let Err(e) = media::smtc::run_event_driven(state, &process_filter) {
@@ -306,6 +358,8 @@ fn main() {
     // 因此在 init 分支里按需创建运行时（不能嵌套在已有运行时里）。
     match cli.command {
         Some(Command::Init(args)) => run_init(args),
+        Some(Command::Bundle(args)) => run_bundle(args),
+        Some(Command::Mcp(args)) => mcp::run(args),
         None => run_server(cli.serve),
     }
 }
@@ -404,6 +458,59 @@ fn run_init(args: InitArgs) {
             process_filter: None,
             path: outcome.dir,
         });
+    }
+}
+
+/* ======================== bundle ======================== */
+
+/// 执行 `bundle`：把主题目录打包成 zip 并打印结果。
+fn run_bundle(args: BundleArgs) {
+    println!("smtc2web-dev bundle - 打包主题");
+    println!("  目录: {}", args.path.display());
+    println!();
+
+    let result = bundle::run(
+        &args.path,
+        &bundle::BundleOptions {
+            output: args.output.as_deref(),
+            force: args.force,
+            excludes: &args.exclude,
+            no_default_excludes: args.no_default_excludes,
+        },
+    );
+
+    let outcome = match result {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!();
+            eprintln!("错误: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    println!();
+    println!("{} 主题打包完成", "=".repeat(40));
+    println!("  主题:   {} v{}", outcome.name, outcome.version);
+    println!("  文件:   {}", outcome.output.display());
+    println!("  内容:   {} 个文件", outcome.files);
+    println!("  压缩后: {}", human_size(outcome.bytes));
+    println!();
+    println!("把 zip 上传到 smtc2web 的主题页即可发布。");
+}
+
+/// 把字节数格式化成人类可读的大小。
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} B", bytes)
+    } else {
+        format!("{:.1} {}", value, UNITS[unit])
     }
 }
 

@@ -1,0 +1,44 @@
+# 依赖
+node_modules/
+
+# 构建产物与框架缓存
+dist/
+dist-ssr/
+out/
+build/
+.output/
+.nuxt/
+.nitro/
+.cache/
+.turbo/
+.parcel-cache/
+.next/
+.vercel/
+.astro/
+.svelte-kit/
+
+# 环境变量（可能含有密钥）
+.env
+.env.*
+!.env.example
+
+# 测试与覆盖率
+coverage/
+.nyc_output/
+
+# 编辑器与系统文件
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# init 覆盖时留下的备份
+.smtc2web-init-backup/

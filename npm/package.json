@@ -1,0 +1,33 @@
+{
+  "name": "@smtc2web/dev",
+  "version": "0.1.2",
+  "description": "Command-line web preview server for smtc2web themes",
+  "bin": {
+    "smtc2web-dev": "bin/smtc2web-dev.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "optionalDependencies": {},
+  "keywords": [
+    "smtc2web",
+    "cli",
+    "preview",
+    "theme"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smtc2web/smtc2web-dev.git"
+  },
+  "homepage": "https://github.com/smtc2web/smtc2web-dev#readme",
+  "bugs": {
+    "url": "https://github.com/smtc2web/smtc2web-dev/issues"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
+}

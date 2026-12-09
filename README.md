@@ -3,9 +3,26 @@
 一个为 smtc2web 环境开发的命令行工具：
 
 - **`init`**：用主流前端框架初始化一个 smtc2web 主题项目；
+- **`bundle`**：把构建好的主题目录打包成可上传的 zip；
+- **`mcp`**：以 MCP（Model Context Protocol）服务端模式运行，供 AI 客户端调用；
 - **预览服务器**（默认命令）：把主题目录跑起来，并实时注入正在播放的媒体信息。
 
 ## 安装
+
+通过 npm（自动选用当前平台的预编译二进制，支持 Linux x64/arm64、Windows x64/arm64）：
+
+```bash
+npm install -g @smtc2web/dev
+# 或 pnpm add -g @smtc2web/dev
+```
+
+通过 Cargo 安装（已发布到 crates.io）：
+
+```bash
+cargo install smtc2web-dev
+```
+
+或直接从源码安装：
 
 ```bash
 cargo install --git https://github.com/smtc2web/smtc2web-dev.git
@@ -23,6 +40,10 @@ pnpm install        # 或 npm install / yarn / bun
 
 # 3. 启动预览（同时启动框架 dev server，并反向代理 /api/now）
 smtc2web-dev --dev
+
+# 4. 构建并打包成可上传的 zip
+pnpm build
+smtc2web-dev bundle dist
 ```
 
 浏览器打开 <http://127.0.0.1:3031> 即可看到页面随当前播放的媒体实时更新。
@@ -43,6 +64,7 @@ smtc2web-dev --dev
 生成的内容：
 
 - `theme.toml`：主题清单，含 smtc2web 必需的 `[smtc2web.theme]` 配置节；
+- `.gitignore`：忽略依赖、构建产物与环境变量等常见文件（脚手架已生成时合并，不覆盖你的规则）；
 - `src/lib/smtc2web.ts`：读取 `GET /api/now` 的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；
 - 各框架的示例组件与样式：背景透明、贴合浏览器源尺寸，可直接改成自己的样子；
 - `README.md`、以及 `package.json` 里的 `smtc2web:dev` 脚本。
@@ -79,6 +101,45 @@ smtc2web-dev init --dev                 # 初始化后立即启动预览服务�
   并提示你稍后手动执行脚手架命令。
 - 脚手架不会自动安装依赖，`init` 结束后按提示执行一次包管理器安装即可。
 
+## bundle
+
+把**构建产物**打包成 zip 主题文件，可以直接上传到 smtc2web 的主题页：
+
+```bash
+pnpm build                # 先构建（Vite 输出 dist/，Next 用 out/，Nuxt 用 .output/public/）
+smtc2web-dev bundle dist  # 输出 <主题名>-<版本>.zip
+```
+
+常用选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `[DIR]` | 要打包的主题目录，默认 `.`，必须是构建产物所在目录（根部要有 `theme.toml`） |
+| `-o, --output <PATH>` | 输出路径；以 `.zip` 结尾视为文件，否则视为目录（目录内用默认文件名） |
+| `--force` | 覆盖已存在的 zip |
+| `--exclude <GLOB>` | 额外排除的文件（可重复），例如 `--exclude "*.map"` |
+| `--no-default-excludes` | 关闭默认排除，保留 `.git`、`node_modules`、锁定文件等 |
+
+默认排除的内容（`--no-default-excludes` 可关闭）：
+
+```text
+.git/  .github/  node_modules/  .DS_Store  Thumbs.db
+*.map  package.json  package-lock.json  yarn.lock  pnpm-lock.yaml  bun.lock  bun.lockb
+```
+
+另外始终排除 `.smtc2web-init-backup/` 和 `.smtc2web-bundle.toml`。
+
+需要自定义时，在主题根目录放一个 `.smtc2web-bundle.toml`：
+
+```toml
+exclude = ["*.ts", "src"]   # 额外排除的 glob（相对主题目录）
+no_default_excludes = true  # 可选：关闭默认排除
+```
+
+glob 规则与 `.gitignore` 接近：`*` 匹配任意层级中的任意字符、`?` 匹配单个字符、
+`**` 匹配任意层级，末尾带 `/` 的规则只排除目录。zip 里的文件路径就是主题里的
+相对路径，而且自带 `theme.toml`，所以每个 zip 都是一个完整的主题。
+
 ## 预览服务器
 
 ```bash
@@ -89,17 +150,57 @@ smtc2web-dev [PATH] [OPTIONS]
 - 只有 `index.html` 时：以静态模式提供文件，并通过 SSE 在文件变化时自动刷新页面；
 - 无论哪种模式都会提供 `GET /api/now`，返回当前播放信息（字段与 smtc2web 一致）。
 
+## MCP 服务
+
+`mcp` 子命令以 stdio 方式启动一个 [MCP](https://modelcontextprotocol.io) 服务端，
+供支持 MCP 的 AI 客户端（Claude Desktop、Cursor、Cline 等）调用本工具的能力。
+
+```bash
+smtc2web-dev mcp
+```
+
+客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "smtc2web-dev": {
+      "command": "smtc2web-dev",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+暴露的工具：
+
+| 工具 | 说明 |
+| --- | --- |
+| `list_templates` | 列出 init 支持的框架模板 |
+| `init_theme` | 初始化主题项目（参数同 `init`） |
+| `bundle_theme` | 把主题目录打包成 zip（参数同 `bundle`） |
+| `get_theme_info` | 读取 `theme.toml` 的名称/版本/作者 |
+| `get_now_playing` | 获取当前播放的媒体信息（同 `/api/now`） |
+
+说明：
+
+- 协议消息走 stdout、日志走 stderr，不会污染协议流；
+- 启动时会拉起后台媒体线程，`get_now_playing` 读取其实时状态；
+- `--process-filter` 可指定媒体进程过滤规则，默认读取 smtc2web 的 `config.toml`。
+
 ## 帮助
 
 ```log
-smtc2web 主题命令行工具：预览服务器与项目初始化
+smtc2web 主题命令行工具：预览服务器、项目初始化与打包
 
 Usage: smtc2web-dev [OPTIONS] [PATH]
        smtc2web-dev <COMMAND>
 
 Commands:
-  init  用主流前端框架初始化一个 smtc2web 主题项目
-  help  Print this message or the help of the given subcommand(s)
+  init    用主流前端框架初始化一个 smtc2web 主题项目
+  bundle  把构建好的主题目录打包成可上传的 zip 主题文件
+  mcp     启动 MCP（Model Context Protocol）服务端（stdio），供 AI 客户端调用
+  help    Print this message or the help of the given subcommand(s)
 
 Arguments:
   [PATH]  主题目录（需包含 theme.toml） [default: .]
@@ -141,4 +242,18 @@ Options:
       --overwrite        覆盖已存在的示例文件（覆盖前会备份到 .smtc2web-init-backup/）
       --dev              初始化完成后立即启动预览服务器
   -h, --help             Print help
+```
+
+```log
+Usage: smtc2web-dev bundle [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  主题目录（需包含 theme.toml，通常是项目构建后的 dist/ 等目录） [default: .]
+
+Options:
+  -o, --output <PATH>        输出的 zip 文件（省略时为主题名-版本.zip；以 .zip 结尾时视作文件，否则视作目录）
+      --force                覆盖已存在的输出文件
+      --exclude <GLOB>       额外排除的 glob 模式（相对主题目录，可重复，例如 --exclude "*.map"）
+      --no-default-excludes  不排除任何文件，保留点文件和常见开发产物
+  -h, --help                 Print help
 ```
