@@ -158,9 +158,17 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.ver.outputs.version }}"
-          code="$(curl -s -o /dev/null -w '%{http_code}' "https://crates.io/api/v1/crates/smtc2web-dev/${version}")"
-          if [ "${code}" = "200" ]; then
-            echo "smtc2web-dev ${version} 已存在于 crates.io，跳过发布"
+          # 已发布过的版本 cargo publish 会直接报 "already exists"（且发生在编译校验之前），
+          # 捕获该情况视为成功，避免重跑时整条流水线失败。
+          set +e
+          output="$(cargo publish --locked 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "${output}"
+          if [ "${status}" -eq 0 ]; then
+            echo "smtc2web-dev ${version} 已发布到 crates.io"
+          elif printf '%s' "${output}" | grep -q "already exists"; then
+            echo "smtc2web-dev ${version} 已存在于 crates.io，跳过"
           else
-            cargo publish --locked
+            exit "${status}"
           fi
