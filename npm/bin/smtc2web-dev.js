@@ -24,6 +24,13 @@ try {
   process.exit(1);
 }
 
+// 某些包管理器/产物会丢失可执行位，启动前尽力补回（Windows 上无影响）。
+try {
+  require("node:fs").chmodSync(binPath, 0o755);
+} catch {
+  /* 只读文件系统等场景忽略 */
+}
+
 const child = spawn(binPath, process.argv.slice(2), { stdio: "inherit" });
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {

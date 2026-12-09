@@ -69,6 +69,9 @@ for (const p of PLATFORMS) {
   const dir = path.join(outDir, `pkg-${p.key}`);
   await mkdir(dir, { recursive: true });
   await cp(srcBinary, path.join(dir, p.binary));
+  // GitHub Actions 下载 artifact 会丢失可执行位，显式补回，
+  // 否则安装后启动会报 EACCES。npm tarball 会保留 0755。
+  await chmod(path.join(dir, p.binary), 0o755);
   if (existsSync(license)) await cp(license, path.join(dir, "LICENSE"));
 
   await writeJson(path.join(dir, "package.json"), {
