@@ -167,18 +167,20 @@ struct ServeArgs {
     after_help = INIT_AFTER_HELP
 )]
 pub struct InitArgs {
-    /// 框架模板（省略时用 vue）
+    /// 框架模板（默认 vue）
     #[arg(
+        long,
         value_name = "FRAMEWORK",
-        value_parser = ["vue", "react", "svelte", "next", "astro", "nuxt"]
+        value_parser = ["vue", "react", "svelte", "next", "astro", "nuxt"],
+        default_value = "vue"
     )]
-    template: Option<String>,
+    template: String,
 
     /// 项目目录（默认为当前目录）
     #[arg(value_name = "DIR")]
     path: Option<PathBuf>,
 
-    /// 主题名写入 theme.toml 的 name 字段
+    /// 主题名写入 theme.toml 的 name 字段（默认取项目目录名）
     #[arg(long)]
     name: Option<String>,
 
@@ -208,8 +210,8 @@ pub struct InitArgs {
 }
 
 const INIT_AFTER_HELP: &str = "\
-框架模板:
-  vue      Vue 3 + Vite（默认）
+框架模板（用 --template 选择，默认 vue）:
+  vue      Vue 3 + Vite
   react    React + Vite
   svelte   Svelte + Vite
   next     Next.js（App Router）
@@ -217,11 +219,11 @@ const INIT_AFTER_HELP: &str = "\
   nuxt     Nuxt
 
 示例:
-  smtc2web-dev init                        在当前目录生成 Vue 主题
-  smtc2web-dev init react my-theme         在新目录 my-theme 中生成 React 主题
-  smtc2web-dev init next --name 我的主题    指定写入 theme.toml 的主题名
-  smtc2web-dev init vue . --in-place       在已有 Vite 项目中补全主题文件
-  smtc2web-dev init --dev                  初始化并立即启动预览服务器";
+  smtc2web-dev init                                  在当前目录生成 Vue 主题
+  smtc2web-dev init my-theme --template react         在新目录 my-theme 中生成 React 主题
+  smtc2web-dev init --template next --name 我的主题    指定写入 theme.toml 的主题名
+  smtc2web-dev init . --template vue --in-place       在已有 Vite 项目中补全主题文件
+  smtc2web-dev init --dev                            初始化并立即启动预览服务器";
 
 /// `bundle` 子命令参数。
 #[derive(Parser)]
@@ -372,7 +374,7 @@ fn run_server(args: ServeArgs) {
 
 /// 执行 `init`：生成主题项目，可选地初始化后直接启动预览。
 fn run_init(args: InitArgs) {
-    let template_id = args.template.as_deref().unwrap_or("vue");
+    let template_id = args.template.as_str();
     let Some(template) = init::Template::by_id(template_id) else {
         eprintln!("错误: 未知的框架模板 '{}'", template_id);
         std::process::exit(2);

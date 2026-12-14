@@ -1,6 +1,6 @@
 {
   "name": "@smtc2web/dev",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Command-line web preview server for smtc2web themes",
   "bin": {
     "smtc2web-dev": "bin/smtc2web-dev.js"

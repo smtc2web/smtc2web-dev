@@ -160,7 +160,7 @@ fn tool_definitions() -> Value {
                         "description": "框架模板，默认 vue"
                     },
                     "dir": { "type": "string", "description": "项目目录，默认当前目录" },
-                    "name": { "type": "string", "description": "写入 theme.toml 的主题名" },
+                    "name": { "type": "string", "description": "写入 theme.toml 的主题名，默认取项目目录名" },
                     "author": { "type": "string", "description": "主题作者" },
                     "no_scaffold": { "type": "boolean", "description": "不执行框架脚手架，只生成主题文件" },
                     "in_place": { "type": "boolean", "description": "直接在目标目录执行脚手架" },

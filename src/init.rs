@@ -3,7 +3,7 @@
 //! 流程：
 //! 1. 调用框架官方的脚手架命令（create-vite / create-next-app / …）生成基础项目；
 //!    `--in-place` 时直接在目标目录执行，否则在临时目录执行后合并进来；
-//! 2. 写入 `theme.toml`，让 smtc2web 能识别这个目录是主题；
+//! 2. 写入 `public/theme.toml`，构建时复制到产物根目录，让 smtc2web 能识别这个主题；
 //! 3. 用读取 `/api/now` 的示例代码替换脚手架的默认示例，并删除被替代的文件；
 //! 4. 补上 README 与 package.json 脚本。
 //!
@@ -61,8 +61,8 @@ const fn render_file_replacing(
 macro_rules! template_files {
     ($framework:ident $client:literal $style:literal; $($path:literal $(=> [$($replaces:literal),* $(,)?])?),+ $(,)?) => {
         &[
-            // theme.toml 是 smtc2web 识别主题的关键，必须存在。
-            TemplateFile { path: "theme.toml", kind: FileKind::Manifest, replaces: &[] },
+            // theme.toml 是 smtc2web 识别主题的关键；放在 public/ 下，构建时会被复制到产物根目录。
+            TemplateFile { path: "public/theme.toml", kind: FileKind::Manifest, replaces: &[] },
             shared_file($style, SHARED_STYLE),
             shared_file($client, SHARED_API_CLIENT),
             $(
@@ -302,13 +302,19 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
             .unwrap_or(fallback)
             .to_string()
     };
-    let theme_name = var(opts.name, "my-theme");
+    // 未指定 --name 时默认用项目目录名；目录名不可用（根目录/非法名）时退回 my-theme。
+    let dir_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().trim().to_string())
+        .filter(|s| validate_theme_name(s).is_ok())
+        .unwrap_or_else(|| "my-theme".to_string());
+    let theme_name = var(opts.name, &dir_name);
     let author = var(opts.author, &whoami());
     validate_theme_name(&theme_name)?;
     let vars = [("name", theme_name.as_str()), ("author", author.as_str())];
 
     // 1. 脚手架：已有项目的目录默认不重新生成，避免覆盖用户代码。
-    let existing = dir.join("theme.toml").is_file();
+    let existing = dir.join("public/theme.toml").is_file();
     let tmp_guard = if !opts.no_scaffold && !existing && !opts.in_place {
         TempDir::new(&dir)?
     } else {
@@ -317,7 +323,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
 
     let mut before_scaffold: Option<std::collections::HashSet<PathBuf>> = None;
     let scaffolded = if existing {
-        eprintln!("提示: 目录中已有 theme.toml，跳过脚手架，只补全主题文件");
+        eprintln!("提示: 目录中已有 public/theme.toml，跳过脚手架，只补全主题文件");
         false
     } else if opts.no_scaffold {
         false
@@ -968,7 +974,7 @@ smtc2web-dev --dev
 
 ## 结构
 
-- `theme.toml`：主题清单，smtc2web 通过它识别主题（必须有 `[smtc2web.theme]` 配置节）。
+- `public/theme.toml`：主题清单，构建时复制到产物根目录，smtc2web 通过它识别主题（必须有 `[smtc2web.theme]` 配置节）。
 - {doc}
 - 主题通过 `GET /api/now` 获取正在播放的信息；正式使用时页面由 smtc2web 提供，
   所以 `fetch` 一律使用相对路径。
@@ -1028,7 +1034,11 @@ mod tests {
     fn every_template_ships_its_declared_files() {
         for template in TEMPLATES {
             let paths: Vec<_> = template.files.iter().map(|f| f.path).collect();
-            assert!(paths.contains(&"theme.toml"), "{} 缺少 theme.toml", template.id);
+            assert!(
+                paths.contains(&"public/theme.toml"),
+                "{} 缺少 public/theme.toml",
+                template.id
+            );
             assert!(
                 paths.iter().any(|p| p.ends_with("lib/smtc2web.ts")),
                 "{} 缺少 API 客户端",
@@ -1223,13 +1233,42 @@ mod tests {
         .expect("init 应成功");
 
         assert!(!outcome.scaffolded);
-        assert!(dir.join("theme.toml").is_file());
+        assert!(dir.join("public/theme.toml").is_file());
         assert!(dir.join("src/App.vue").is_file());
         assert!(dir.join("src/lib/smtc2web.ts").is_file());
         // 模板占位符必须被替换
-        let manifest = std::fs::read_to_string(dir.join("theme.toml")).unwrap();
+        let manifest = std::fs::read_to_string(dir.join("public/theme.toml")).unwrap();
         assert!(!manifest.contains("{{"), "theme.toml 仍有未替换的占位符");
         assert!(manifest.contains("demo-theme"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_name_defaults_to_directory_name() {
+        let dir = temp_dir("name-from-dir");
+        let outcome = run(
+            &dir,
+            &InitOptions {
+                template: Template::by_id("vue").unwrap(),
+                name: None,
+                author: Some("tester"),
+                overwrite: &[],
+                in_place: true,
+                no_scaffold: true,
+                extra_args: &[],
+            },
+        )
+        .unwrap();
+
+        let expected = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let manifest = std::fs::read_to_string(dir.join("public/theme.toml")).unwrap();
+        let value: toml::Value = toml::from_str(&manifest).unwrap();
+        assert_eq!(
+            value["smtc2web"]["theme"]["name"].as_str(),
+            Some(expected.as_str()),
+            "未指定 --name 时应使用目录名作为主题名"
+        );
+        assert!(outcome.written.contains(&"public/theme.toml"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1291,7 +1330,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(std::fs::read_to_string(dir.join("src/App.vue")).unwrap(), "USER");
-        assert!(outcome.written.contains(&"theme.toml"));
+        assert!(outcome.written.contains(&"public/theme.toml"));
         assert!(!outcome.written.contains(&"src/App.vue"));
         let _ = std::fs::remove_dir_all(&dir);
     }

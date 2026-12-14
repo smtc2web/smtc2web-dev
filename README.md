@@ -63,7 +63,7 @@ smtc2web-dev bundle dist
 
 生成的内容：
 
-- `theme.toml`：主题清单，含 smtc2web 必需的 `[smtc2web.theme]` 配置节；
+- `public/theme.toml`：主题清单，含 smtc2web 必需的 `[smtc2web.theme]` 配置节；构建时复制到产物根目录；
 - `.gitignore`：忽略依赖、构建产物与环境变量等常见文件（脚手架已生成时合并，不覆盖你的规则）；
 - `src/lib/smtc2web.ts`：读取 `GET /api/now` 的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；
 - 各框架的示例组件与样式：背景透明、贴合浏览器源尺寸，可直接改成自己的样子；
@@ -72,17 +72,18 @@ smtc2web-dev bundle dist
 ### 用法
 
 ```bash
-smtc2web-dev init                       # 在当前目录生成 Vue 主题
-smtc2web-dev init react my-theme        # 在新目录生成 React 主题
-smtc2web-dev init next --name 我的主题   # 指定写进 theme.toml 的主题名
-smtc2web-dev init --dev                 # 初始化后立即启动预览服务器
+smtc2web-dev init                                   # 在当前目录生成 Vue 主题（默认）
+smtc2web-dev init my-theme --template react          # 在新目录生成 React 主题
+smtc2web-dev init --template next --name 我的主题     # 指定写进 theme.toml 的主题名
+smtc2web-dev init --dev                             # 初始化后立即启动预览服务器
 ```
 
 常用选项：
 
 | 选项 | 说明 |
 | --- | --- |
-| `--name <NAME>` | 主题名（`theme.toml` 的 `name`），默认 `my-theme` |
+| `--template <FRAMEWORK>` | 框架模板：`vue`（默认）/ `react` / `svelte` / `next` / `astro` / `nuxt` |
+| `--name <NAME>` | 主题名（`theme.toml` 的 `name`），默认取项目目录名 |
 | `--author <AUTHOR>` | 作者，默认取当前系统用户名 |
 | `--no-scaffold` | 不跑脚手架，只生成 smtc2web 文件 |
 | `--in-place` | 在目标目录内直接跑脚手架（适用于目录里已有文件的情况） |
@@ -95,7 +96,7 @@ smtc2web-dev init --dev                 # 初始化后立即启动预览服务�
 - **默认在临时目录生成再合并**，避免脚手架把已有文件写乱；目录已经存在时尤其推荐这种用法。
 - **不会覆盖你的代码**：已存在的文件默认跳过（`--overwrite` 才覆盖，且会先备份）。
   唯一例外是本次脚手架刚生成的示例文件，它们会被 smtc2web 版本替换。
-- **重复执行是安全的**：目录里已经有 `theme.toml` 时会跳过脚手架，只补全缺失的文件，
+- **重复执行是安全的**：目录里已经有 `public/theme.toml` 时会跳过脚手架，只补全缺失的文件，
   不会改动你已经改过的 `theme.toml` / 示例代码。
 - **失败可降级**：脚手架装不上或没网时，仍然会生成可以打开的 smtc2web 主题文件，
   并提示你稍后手动执行脚手架命令。
@@ -227,21 +228,21 @@ Options:
 ```
 
 ```log
-Usage: smtc2web-dev init [OPTIONS] [FRAMEWORK] [DIR] [-- <ARGS>...]
+Usage: smtc2web-dev init [OPTIONS] [DIR] [-- <ARGS>...]
 
 Arguments:
-  [FRAMEWORK]  框架模板（省略时用 vue） [possible values: vue, react, svelte, next, astro, nuxt]
-  [DIR]        项目目录（默认为当前目录）
-  [ARGS]...    直接传给脚手架命令的额外参数，用 `--` 分隔
+  [DIR]      项目目录（默认为当前目录）
+  [ARGS]...  直接传给脚手架命令的额外参数，用 `--` 分隔
 
 Options:
-      --name <NAME>      主题名写入 theme.toml 的 name 字段
-      --author <AUTHOR>  主题作者，默认取当前系统用户名
-      --no-scaffold      不执行框架脚手架，只生成 smtc2web 主题文件
-      --in-place         在目标目录内直接执行脚手架（目录里的已有文件不会被删除）
-      --overwrite        覆盖已存在的示例文件（覆盖前会备份到 .smtc2web-init-backup/）
-      --dev              初始化完成后立即启动预览服务器
-  -h, --help             Print help
+      --template <FRAMEWORK>  框架模板（默认 vue） [default: vue] [possible values: vue, react, svelte, next, astro, nuxt]
+      --name <NAME>           主题名写入 theme.toml 的 name 字段（默认取项目目录名）
+      --author <AUTHOR>       主题作者，默认取当前系统用户名
+      --no-scaffold           不执行框架脚手架，只生成 smtc2web 主题文件
+      --in-place              在目标目录内直接执行脚手架（目录里的已有文件不会被删除）
+      --overwrite             覆盖已存在的示例文件（覆盖前会备份到 .smtc2web-init-backup/）
+      --dev                   初始化完成后立即启动预览服务器
+  -h, --help                  Print help
 ```
 
 ```log

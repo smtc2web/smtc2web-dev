@@ -1,7 +1,7 @@
 # smtc2web 主题清单
 #
 # smtc2web 通过本文件识别、展示与安装主题：
-# - 必须是主题根目录下的 theme.toml；
+# - 项目里放在 public/theme.toml，构建后位于主题产物根目录；
 # - 必须包含 [smtc2web.theme] 配置节（缺少会被判定为无效主题）；
 # - name / version / author 用于在主题列表里展示。
 [smtc2web.theme]
