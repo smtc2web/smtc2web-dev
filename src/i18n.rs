@@ -297,7 +297,7 @@ Framework templates (select with --template, default vue):\
     ),
     (
         "cli.bundle.path",
-        "Theme directory (must contain theme.toml, usually a build output dir such as dist/)",
+        "Theme directory (default: current directory); when it has no theme.toml, the build output (dist/ etc.) is auto-detected",
     ),
     (
         "cli.bundle.output",
@@ -313,6 +313,10 @@ Framework templates (select with --template, default vue):\
         "Disable default exclusions; keep dotfiles and common dev artifacts",
     ),
     (
+        "cli.bundle.dist",
+        "Build output directory to bundle (relative to the theme directory); overrides auto-detection",
+    ),
+    (
         "cli.bundle.after_help",
         "\
 Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
@@ -320,13 +324,21 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n  .git/  .github/  node_modules/  .DS_Store  Thumbs.db\
 \n  *.map  package.json  package-lock.json  yarn.lock  pnpm-lock.yaml  bun.lock  bun.lockb\
 \n\
-\nPut a .smtc2web-bundle.toml in the theme directory to customize exclusions:\
+\nBuild output resolution (for projects whose theme.toml lives in public/, e.g. Vite):\
+\n  explicit --dist / config `dist` > auto-detect dist, build, out, .output/public\
+\n\
+\nZip layout: every entry is wrapped in a single root folder named after the zip file,\
+\nthe structure the smtc2web theme import requires (<root>/theme.toml, ...).\
+\n\
+\nPut a .smtc2web-bundle.toml in the theme directory to customize:\
 \n  exclude = [\"*.ts\", \"src\"]   # extra glob patterns to exclude\
 \n  no_default_excludes = true    # optional: disable default exclusions\
+\n  dist = \"dist\"                 # optional: build output directory\
 \n\
 \nExamples:\
-\n  smtc2web-dev bundle                    Bundle the current directory\
-\n  smtc2web-dev bundle dist               Bundle the dist directory\
+\n  smtc2web-dev bundle                    Bundle the current project (auto-detects dist/)\
+\n  smtc2web-dev bundle dist               Bundle the dist directory explicitly\
+\n  smtc2web-dev bundle --dist static      Bundle a custom build output directory\
 \n  smtc2web-dev bundle dist -o build/     Write to build/<name>-<version>.zip\
 \n  smtc2web-dev bundle dist --force       Overwrite an existing zip",
     ),
@@ -398,6 +410,8 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ("bundle.done", "{bar} Theme bundle complete"),
     ("bundle.field_theme", "  Theme:   {name} v{version}"),
     ("bundle.field_output", "  Output:  {path}"),
+    ("bundle.field_source", "  Source:  {path} (auto-detected build output)"),
+    ("bundle.field_root", "  Layout:  {root}/…"),
     ("bundle.field_files", "  Content: {n} files"),
     ("bundle.field_size", "  Compressed: {size}"),
     (
@@ -571,11 +585,13 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n\
 \n## Publish\
 \n\
-\nFirst bundle the build output (Vite: `dist/`, Next: `out/`, Nuxt: `.output/public/`) into a ZIP:\
+\nBuild first, then bundle the build output into a ZIP. `bundle` auto-detects the\
+\noutput directory (Vite: `dist/`, Next: `out/`, Nuxt: `.output/public/`) and wraps\
+\nevery entry in a single root folder — the layout the smtc2web theme import requires:\
 \n\
 \n```bash\
-\nsmtc2web-dev bundle dist              # writes {slug}-<version>.zip\
-\nsmtc2web-dev bundle dist -o build/    # writes into build/\
+\nsmtc2web-dev bundle                         # writes {slug}-<version>.zip\
+\nsmtc2web-dev bundle --dist dist -o build/   # explicit output dir, writes into build/\
 \n```\
 \n\
 \nDevelopment files such as `node_modules/`, source maps and lockfiles are excluded by default;\
@@ -611,8 +627,8 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n# Production build\
 \n{run} build\
 \n\
-\n# Zip the build output for publishing\
-\nsmtc2web-dev bundle <build-output-dir>\
+\n# Zip the build output for publishing (auto-detects dist/ etc.)\
+\nsmtc2web-dev bundle\
 \n```\
 \n\
 \n## Rules\
@@ -634,7 +650,27 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ),
     (
         "bundle.no_manifest",
-        "theme.toml not found: {path}\n      Hint: bundle expects a build output directory (e.g. dist/)",
+        "theme.toml not found: {path}\n      Hint: bundle packages a build output directory (e.g. dist/); pass --dist <DIR> or run it inside the output directory",
+    ),
+    (
+        "bundle.using_output_dir",
+        "Using the build output directory: {path}",
+    ),
+    (
+        "bundle.build_first",
+        "theme.toml is only in public/ under {path}; bundling source files would produce a zip smtc2web cannot render\n      Hint: build the project first (npm run build / pnpm build / bun run build), then bundle again or pass --dist <DIR>",
+    ),
+    (
+        "bundle.dist_missing_manifest",
+        "The build output directory {path} has no theme.toml\n      Hint: build first, or check --dist / the `dist` config",
+    ),
+    (
+        "bundle.manifest_no_section",
+        "theme.toml is missing the [smtc2web.theme] section; smtc2web would refuse to import this theme",
+    ),
+    (
+        "bundle.zip_name_warning",
+        "Warning: '{name}' is not a valid smtc2web theme folder name (letters/digits/-_./space only, not \"default\"); rename the zip before uploading",
     ),
     (
         "bundle.no_files",
@@ -774,7 +810,11 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ),
     (
         "mcp.arg.bundle_dir",
-        "Theme directory (must contain theme.toml, usually a build output dir such as dist/), default: current directory",
+        "Theme directory, default: current directory; when it has no theme.toml, build outputs such as dist/ are auto-detected",
+    ),
+    (
+        "mcp.arg.bundle_dist",
+        "Build output directory to bundle (overrides auto-detection)",
     ),
     (
         "mcp.arg.output",
@@ -806,7 +846,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ("mcp.backup", "\nBackup directory: {path}"),
     (
         "mcp.bundle_done",
-        "Theme bundle complete\nTheme: {name} v{version}\nOutput: {path}\nFiles: {n}\nSize: {size} bytes",
+        "Theme bundle complete\nTheme: {name} v{version}\nOutput: {path}\nLayout: {root}/\nFiles: {n}\nSize: {size} bytes",
     ),
     (
         "mcp.no_manifest",
@@ -899,7 +939,7 @@ pub static ZH: &[(&str, &str)] = &[
     ),
     (
         "cli.bundle.path",
-        "主题目录（需包含 theme.toml，通常是项目构建后的 dist/ 等目录）",
+        "主题目录（默认为当前目录）；目录根部没有 theme.toml 时自动探测构建产物目录（dist/ 等）",
     ),
     (
         "cli.bundle.output",
@@ -915,6 +955,10 @@ pub static ZH: &[(&str, &str)] = &[
         "不排除任何文件，保留点文件和常见开发产物",
     ),
     (
+        "cli.bundle.dist",
+        "指定要打包的构建产物目录（相对主题目录），覆盖自动探测",
+    ),
+    (
         "cli.bundle.after_help",
         "\
 始终排除: .smtc2web-init-backup/、.smtc2web-bundle.toml\
@@ -922,13 +966,21 @@ pub static ZH: &[(&str, &str)] = &[
 \n  .git/  .github/  node_modules/  .DS_Store  Thumbs.db\
 \n  *.map  package.json  package-lock.json  yarn.lock  pnpm-lock.yaml  bun.lock  bun.lockb\
 \n\
-\n在主题目录放一个 .smtc2web-bundle.toml 可以自定义排除规则:\
+\n构建产物解析（theme.toml 放在 public/ 的项目，例如 Vite）:\
+\n  显式 --dist / 配置 dist > 自动探测 dist、build、out、.output/public\
+\n\
+\nzip 结构: 所有条目都放在一个与 zip 同名的根文件夹下，\
+\n这是 smtc2web 导入主题要求的结构（<根文件夹>/theme.toml …）。\
+\n\
+\n在主题目录放一个 .smtc2web-bundle.toml 可以自定义:\
 \n  exclude = [\"*.ts\", \"src\"]   # 额外排除（glob）\
 \n  no_default_excludes = true    # 可选：关闭默认排除\
+\n  dist = \"dist\"                 # 可选：构建产物目录\
 \n\
 \n示例:\
-\n  smtc2web-dev bundle                    打包当前目录\
-\n  smtc2web-dev bundle dist               打包 dist 目录\
+\n  smtc2web-dev bundle                    打包当前项目（自动探测 dist/）\
+\n  smtc2web-dev bundle dist               直接打包 dist 目录\
+\n  smtc2web-dev bundle --dist static      指定自定义的产物目录\
 \n  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>-<版本>.zip\
 \n  smtc2web-dev bundle dist --force       覆盖已存在的 zip",
     ),
@@ -976,6 +1028,8 @@ pub static ZH: &[(&str, &str)] = &[
     ("bundle.done", "{bar} 主题打包完成"),
     ("bundle.field_theme", "  主题:   {name} v{version}"),
     ("bundle.field_output", "  文件:   {path}"),
+    ("bundle.field_source", "  来源:   {path}（自动探测到的构建产物）"),
+    ("bundle.field_root", "  结构:   {root}/…"),
     ("bundle.field_files", "  内容:   {n} 个文件"),
     ("bundle.field_size", "  压缩后: {size}"),
     (
@@ -1108,12 +1162,13 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n## 发布\
 \n\
-\n先把构建产物（Vite 是 `dist/`，Next 是 `out/`，Nuxt 是 `.output/public/`）\
-\n打包成 ZIP：\
+\n先构建，再把构建产物打包成 ZIP。`bundle` 会自动探测产物目录（Vite 是 `dist/`，\
+\nNext 是 `out/`，Nuxt 是 `.output/public/`），并把所有文件放进一个与包同名的\
+\n根文件夹——这正是 smtc2web 导入主题所要求的结构：\
 \n\
 \n```bash\
-\nsmtc2web-dev bundle dist              # 输出 {slug}-<版本>.zip\
-\nsmtc2web-dev bundle dist -o build/    # 输出到 build/ 目录\
+\nsmtc2web-dev bundle                         # 输出 {slug}-<版本>.zip\
+\nsmtc2web-dev bundle --dist dist -o build/   # 指定产物目录，输出到 build/\
 \n```\
 \n\
 \n打包时会自动排除 `node_modules/`、source map、锁文件等开发期文件；\
@@ -1149,8 +1204,8 @@ pub static ZH: &[(&str, &str)] = &[
 \n# 生产构建\
 \n{run} build\
 \n\
-\n# 把构建产物打包成可上传的 zip\
-\nsmtc2web-dev bundle <构建产物目录>\
+\n# 把构建产物打包成可上传的 zip（自动探测 dist/ 等产物目录）\
+\nsmtc2web-dev bundle\
 \n```\
 \n\
 \n## 约定\
@@ -1167,7 +1222,27 @@ pub static ZH: &[(&str, &str)] = &[
     ("bundle.invalid_dir", "无效的主题目录 '{path}': {e}"),
     (
         "bundle.no_manifest",
-        "未找到 theme.toml: {path}\n      提示: bundle 需要打包构建产物目录（例如 dist/）",
+        "未找到 theme.toml: {path}\n      提示: bundle 打包的是构建产物目录（例如 dist/），可用 --dist 指定，或直接在产物目录里执行",
+    ),
+    (
+        "bundle.using_output_dir",
+        "使用构建产物目录: {path}",
+    ),
+    (
+        "bundle.build_first",
+        "未在 {path} 的根部找到 theme.toml（清单目前只在 public/ 里，那里不是构建产物）\n      提示: 先执行构建（npm run build / pnpm build / bun run build），再打包，或用 --dist 指定产物目录",
+    ),
+    (
+        "bundle.dist_missing_manifest",
+        "构建产物目录 {path} 里没有 theme.toml\n      提示: 先构建，或检查 --dist / 配置里的 dist 指向的目录",
+    ),
+    (
+        "bundle.manifest_no_section",
+        "theme.toml 缺少 [smtc2web.theme] 配置节，smtc2web 会拒绝导入这个主题",
+    ),
+    (
+        "bundle.zip_name_warning",
+        "警告: '{name}' 不是合法的 smtc2web 主题文件夹名（仅允许字母/数字/-_./空格，且不能是 default）；上传前请先重命名 zip 文件",
     ),
     (
         "bundle.no_files",
@@ -1262,7 +1337,11 @@ pub static ZH: &[(&str, &str)] = &[
     ("mcp.arg.overwrite", "覆盖已存在的示例文件（覆盖前会备份）"),
     (
         "mcp.arg.bundle_dir",
-        "主题目录（需包含 theme.toml，通常是 dist/ 等构建产物目录），默认当前目录",
+        "主题目录，默认当前目录；根部没有 theme.toml 时自动探测 dist/ 等构建产物目录",
+    ),
+    (
+        "mcp.arg.bundle_dist",
+        "指定要打包的构建产物目录（覆盖自动探测）",
     ),
     (
         "mcp.arg.output",
@@ -1285,7 +1364,7 @@ pub static ZH: &[(&str, &str)] = &[
     ("mcp.backup", "\n备份目录: {path}"),
     (
         "mcp.bundle_done",
-        "主题打包完成\n主题: {name} v{version}\n输出: {path}\n文件数: {n}\n大小: {size} 字节",
+        "主题打包完成\n主题: {name} v{version}\n输出: {path}\n结构: {root}/\n文件数: {n}\n大小: {size} 字节",
     ),
     ("mcp.no_manifest", "未找到或无法解析 theme.toml: {path}"),
 ];

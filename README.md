@@ -17,7 +17,7 @@
 smtc2web-dev --lang en --help              # 英文帮助
 smtc2web-dev init --lang zh --help         # 中文帮助（子命令后也可指定）
 SMTC2WEB_LANG=en smtc2web-dev init         # 用环境变量指定
-smtc2web-dev -L zh bundle dist             # 中文打包输出
+smtc2web-dev -L zh bundle                  # 中文打包输出
 ```
 
 语言参数在 clap 解析前处理，因此不会出现在 `--help` 的 Options 列表里；
@@ -60,7 +60,7 @@ smtc2web-dev --dev
 
 # 4. 构建并打包成可上传的 zip
 pnpm build
-smtc2web-dev bundle dist
+smtc2web-dev bundle       # 自动探测 dist/，输出 <主题名>-<版本>.zip
 ```
 
 浏览器打开 <http://127.0.0.1:3031> 即可看到页面随当前播放的媒体实时更新。
@@ -125,14 +125,23 @@ smtc2web-dev init --dev                             # 初始化后立即启动�
 
 ```bash
 pnpm build                # 先构建（Vite 输出 dist/，Next 用 out/，Nuxt 用 .output/public/）
-smtc2web-dev bundle dist  # 输出 <主题名>-<版本>.zip
+smtc2web-dev bundle       # 在项目根执行即可：自动探测构建产物目录，输出 <主题名>-<版本>.zip
 ```
+
+Vite 等项目的 `theme.toml` 放在 `public/` 下、构建后才出现在产物根目录，
+所以 bundle 按下面的顺序定位要打包的目录：
+
+1. 命令行 `--dist <DIR>` 或 `.smtc2web-bundle.toml` 里的 `dist = "..."` 显式指定的目录；
+2. 目录根部已有 `theme.toml`（静态主题，或直接对产物目录执行 `bundle dist`）；
+3. 自动探测 `dist/`、`build/`、`out/`、`.output/public/` 下含 `theme.toml` 的目录；
+4. 都没找到但存在 `public/theme.toml` 时，提示先构建。
 
 常用选项：
 
 | 选项 | 说明 |
 | --- | --- |
-| `[DIR]` | 要打包的主题目录，默认 `.`，必须是构建产物所在目录（根部要有 `theme.toml`） |
+| `[DIR]` | 要打包的目录，默认 `.`；根部没有 `theme.toml` 时自动探测其中的构建产物目录 |
+| `--dist <DIR>` | 显式指定构建产物目录（相对 `DIR`），覆盖自动探测 |
 | `-o, --output <PATH>` | 输出路径；以 `.zip` 结尾视为文件，否则视为目录（目录内用默认文件名） |
 | `--force` | 覆盖已存在的 zip |
 | `--exclude <GLOB>` | 额外排除的文件（可重复），例如 `--exclude "*.map"` |
@@ -152,11 +161,23 @@ smtc2web-dev bundle dist  # 输出 <主题名>-<版本>.zip
 ```toml
 exclude = ["*.ts", "src"]   # 额外排除的 glob（相对主题目录）
 no_default_excludes = true  # 可选：关闭默认排除
+dist = "dist"               # 可选：构建产物目录
 ```
 
 glob 规则与 `.gitignore` 接近：`*` 匹配任意层级中的任意字符、`?` 匹配单个字符、
-`**` 匹配任意层级，末尾带 `/` 的规则只排除目录。zip 里的文件路径就是主题里的
-相对路径，而且自带 `theme.toml`，所以每个 zip 都是一个完整的主题。
+`**` 匹配任意层级，末尾带 `/` 的规则只排除目录。
+
+**zip 结构与 smtc2web 导入一致**：smtc2web 要求主题包"有且只有一个根文件夹"，
+且 `<根文件夹>/theme.toml` 必须存在并包含 `[smtc2web.theme]` 配置节，安装后的
+主题目录名取自 zip 文件名（去扩展名）。因此打包时所有条目统一放进一个与 zip
+同名的根文件夹，例如 `my-theme-1.0.0.zip`：
+
+```text
+my-theme-1.0.0/
+├── theme.toml
+├── index.html
+└── assets/app.js
+```
 
 ## 预览服务器
 
@@ -269,12 +290,31 @@ Options:
 Usage: smtc2web-dev bundle [OPTIONS] [DIR]
 
 Arguments:
-  [DIR]  主题目录（需包含 theme.toml，通常是项目构建后的 dist/ 等目录） [default: .]
+  [DIR]  主题目录（默认为当前目录）；目录根部没有 theme.toml 时自动探测构建产物目录（dist/ 等） [default: .]
 
 Options:
   -o, --output <PATH>        输出的 zip 文件（省略时为主题名-版本.zip；以 .zip 结尾时视作文件，否则视作目录）
       --force                覆盖已存在的输出文件
       --exclude <GLOB>       额外排除的 glob 模式（相对主题目录，可重复，例如 --exclude "*.map"）
       --no-default-excludes  不排除任何文件，保留点文件和常见开发产物
+      --dist <DIR>           指定要打包的构建产物目录（相对主题目录），覆盖自动探测
   -h, --help                 Print help
+
+始终排除: .smtc2web-init-backup/、.smtc2web-bundle.toml
+默认排除（--no-default-excludes 可关闭）:
+  .git/  .github/  node_modules/  .DS_Store  Thumbs.db
+  *.map  package.json  package-lock.json  yarn.lock  pnpm-lock.yaml  bun.lock  bun.lockb
+
+构建产物解析（theme.toml 放在 public/ 的项目，例如 Vite）:
+  显式 --dist / 配置 dist > 自动探测 dist、build、out、.output/public
+
+zip 结构: 所有条目都放在一个与 zip 同名的根文件夹下，
+这是 smtc2web 导入主题要求的结构（<根文件夹>/theme.toml …）。
+
+示例:
+  smtc2web-dev bundle                    打包当前项目（自动探测 dist/）
+  smtc2web-dev bundle dist               直接打包 dist 目录
+  smtc2web-dev bundle --dist static      指定自定义的产物目录
+  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>-<版本>.zip
+  smtc2web-dev bundle dist --force       覆盖已存在的 zip
 ```

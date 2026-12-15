@@ -215,6 +215,9 @@ pub struct BundleArgs {
 
     #[arg(long, help = tr("cli.bundle.no_default_excludes"))]
     no_default_excludes: bool,
+
+    #[arg(long, value_name = "DIR", help = tr("cli.bundle.dist"))]
+    dist: Option<PathBuf>,
 }
 
 /* ======================== 主题信息 ======================== */
@@ -428,6 +431,7 @@ fn run_bundle(args: BundleArgs) {
             force: args.force,
             excludes: &args.exclude,
             no_default_excludes: args.no_default_excludes,
+            dist: args.dist.as_deref(),
         },
     );
 
@@ -444,6 +448,10 @@ fn run_bundle(args: BundleArgs) {
     println!("{}", tf!("bundle.done", "bar" => "=".repeat(40)));
     println!("{}", tf!("bundle.field_theme", "name" => outcome.name, "version" => outcome.version));
     println!("{}", tf!("bundle.field_output", "path" => outcome.output.display()));
+    if std::fs::canonicalize(&args.path).map(|d| d != outcome.source).unwrap_or(true) {
+        println!("{}", tf!("bundle.field_source", "path" => outcome.source.display()));
+    }
+    println!("{}", tf!("bundle.field_root", "root" => outcome.root));
     println!("{}", tf!("bundle.field_files", "n" => outcome.files));
     println!("{}", tf!("bundle.field_size", "size" => human_size(outcome.bytes)));
     println!();

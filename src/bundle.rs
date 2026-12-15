@@ -1,16 +1,23 @@
 //! `bundle` 子命令：把构建好的主题目录打包成可上传的 zip 主题文件。
 //!
 //! 流程：
-//! 1. 读取 `theme.toml` 校验这是一个 smtc2web 主题，取出名称/版本用于默认文件名；
-//! 2. 递归收集目录下的文件，套用排除规则（内置默认 + 用户 glob + `--exclude`）；
-//! 3. 用 deflate 压缩写入 zip，每个条目都带 `theme.toml`，所以 zip 本身就是一个独立主题；
-//! 4. 如果目录里已有 `dist/` 等构建产物，会提示可能打包了源码而不是构建结果。
+//! 1. 解析主题来源（Vite 等项目把 `theme.toml` 放在 `public/`，构建后才进产物根目录）：
+//!    显式 `--dist` / 配置 `dist` → 根部已有 `theme.toml` 的目录 → 自动探测
+//!    `dist/`、`build/`、`out/`、`.output/public/`；
+//! 2. 读取 `theme.toml` 校验这是一个 smtc2web 主题（必须含 `[smtc2web.theme]` 节），
+//!    取出名称/版本用于默认文件名；
+//! 3. 递归收集来源目录下的文件，套用排除规则（内置默认 + 用户 glob + `--exclude`）；
+//! 4. 用 deflate 压缩写入 zip。smtc2web 导入 zip 时要求"有且只有一个根文件夹"，
+//!    且 `<根文件夹>/theme.toml` 必须存在，所以每个条目都统一加上与 zip 文件同名的
+//!    根目录前缀，解压后的目录名与 zip 名一致；
+//! 5. 如果目录里已有 `dist/` 等构建产物，会提示可能打包了源码而不是构建结果。
 
 use crate::{i18n::tr, log_info, log_warn, tf};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 
 /// 打包选项。
+#[derive(Default)]
 pub struct BundleOptions<'a> {
     /// 输出位置：`.zip` 结尾视为文件，否则视为目录（目录内用默认文件名）。
     pub output: Option<&'a Path>,
@@ -20,6 +27,8 @@ pub struct BundleOptions<'a> {
     pub excludes: &'a [String],
     /// 保留点文件和常见开发产物。
     pub no_default_excludes: bool,
+    /// 显式指定要打包的构建产物目录（相对主题目录），跳过自动探测。
+    pub dist: Option<&'a Path>,
 }
 
 /// 打包结果。
@@ -29,6 +38,10 @@ pub struct BundleOutcome {
     /// 主题名 / 版本（来自 theme.toml）。
     pub name: String,
     pub version: String,
+    /// 实际打包的来源目录（主题目录本身，或探测到的构建产物目录）。
+    pub source: PathBuf,
+    /// zip 内的根文件夹名（smtc2web 要求压缩包内有且只有一个根文件夹）。
+    pub root: String,
     /// 打进 zip 的文件数量。
     pub files: usize,
     /// zip 文件大小（字节）。
@@ -60,6 +73,14 @@ const CONFIG_FILE: &str = ".smtc2web-bundle.toml";
 /// 编译进目录树但只是开发依赖的目录：打包后它们在主题里没有用处，出现时给出提示。
 const DEV_ONLY_DIRS: &[&str] = &["node_modules", "src", ".git"];
 
+/// 根部没有 `theme.toml` 时，按顺序探测这些常见的构建产物目录。
+/// 覆盖各框架脚手架的默认输出：Vite/Astro → `dist`，webpack/CRA → `build`，
+/// Next 静态导出 → `out`，Nuxt generate → `.output/public`。
+const OUTPUT_DIR_CANDIDATES: &[&str] = &["dist", "build", "out", ".output/public"];
+
+/// 用于识别"未构建的 Vite 源码项目"的清单位置。
+const PUBLIC_MANIFEST: &str = "public/theme.toml";
+
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct BundleConfig {
@@ -67,19 +88,21 @@ struct BundleConfig {
     exclude: Vec<String>,
     /// 可选：关闭默认排除。
     no_default_excludes: bool,
+    /// 可选：显式指定要打包的构建产物目录（相对主题目录）。
+    dist: Option<String>,
 }
 
 pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String> {
     let dir = std::fs::canonicalize(dir)
         .map_err(|e| tf!("bundle.invalid_dir", "path" => dir.display(), "e" => e))?;
-    let manifest = dir.join("theme.toml");
-    if !manifest.is_file() {
-        return Err(tf!("bundle.no_manifest", "path" => manifest.display()));
-    }
-    let (name, version) = read_theme(&manifest)?;
-
-    // 1. 排除规则：内置 → 配置文件 → 命令行。
     let config = read_config(&dir);
+
+    // 1. 定位主题目录：优先 `--dist` / 配置文件指定的构建产物目录；否则根部有
+    //    theme.toml 就直接打包本目录，再退回自动探测 dist/ 等常见产物目录。
+    let source = resolve_source(&dir, opts.dist, config.as_ref())?;
+    let (name, version) = read_theme(&source.join("theme.toml"))?;
+
+    // 2. 排除规则：内置 → 配置文件 → 命令行。
     let mut excludes = Vec::new();
     if !opts.no_default_excludes && !config.as_ref().is_some_and(|c| c.no_default_excludes) {
         excludes.extend(DEFAULT_EXCLUDED.iter().map(|s| s.to_string()));
@@ -90,9 +113,9 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     excludes.extend(opts.excludes.iter().cloned());
     let excludes: Vec<Rule> = excludes.iter().map(|p| Rule::new(p)).collect();
 
-    // 2. 收集文件（不包含 node_modules 等大目录，也不跟随符号链接）。
+    // 3. 收集文件（不包含 node_modules 等大目录，也不跟随符号链接）。
     let mut files = Vec::new();
-    collect(&dir, &dir, &excludes, &mut files)?;
+    collect(&source, &source, &excludes, &mut files)?;
     // zip 里使用 `/` 分隔且按字典序排列，保证同样的输入得到可复现的包。
     files.sort();
 
@@ -102,10 +125,10 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     if !files.iter().any(|f| f == "theme.toml") {
         return Err(tr("bundle.manifest_excluded").to_string());
     }
-    warn_if_bundling_sources(&dir);
+    warn_if_bundling_sources(&source);
 
-    // 3. 输出路径：默认 <主题名>-<版本>.zip，放在当前目录。
-    let file_name = format!("{}-{}.zip", safe_file_stem(&name), safe_file_stem(&version));
+    // 4. 输出路径：默认 <主题名>-<版本>.zip，放在当前目录。
+    let file_name = format!("{}.zip", safe_theme_folder(&format!("{name}-{version}")));
     let output = match opts.output {
         Some(path) if is_zip_file(path) => path.to_path_buf(),
         Some(path) => path.join(file_name),
@@ -119,14 +142,27 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
         std::fs::create_dir_all(parent)
             .map_err(|e| tf!("bundle.create_dir_failed", "path" => parent.display(), "e" => e))?;
     }
+
+    // 5. zip 内的根文件夹：smtc2web 导入时要求"有且只有一个根文件夹"，
+    //    并用 zip 文件名（去扩展名）作为安装后的主题目录名，
+    //    所以根文件夹取同名，手动解压也不会和包名对不上。
+    let stem = output
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !theme_folder_ok(&stem) {
+        log_warn!("{}", tf!("bundle.zip_name_warning", "name" => &stem));
+    }
+    let root = safe_theme_folder(&stem);
+
     // 输出到主题目录内部时，不要把自己（以及上次残留的临时文件）打进包里。
     let output_rel = output
-        .strip_prefix(&dir)
+        .strip_prefix(&source)
         .ok()
         .map(|p| p.to_string_lossy().replace('\\', "/"));
     let tmp_rel = output_rel.as_ref().map(|p| format!("{}.part", p));
 
-    // 4. 写入 zip：先写临时文件，成功后再改名，避免失败时留下半个包。
+    // 6. 写入 zip：先写临时文件，成功后再改名，避免失败时留下半个包。
     let tmp = output.with_extension("zip.part");
     let file = std::fs::File::create(&tmp)
         .map_err(|e| tf!("bundle.create_failed", "path" => tmp.display(), "e" => e))?;
@@ -138,14 +174,16 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
             if Some(rel) == output_rel.as_ref() || Some(rel) == tmp_rel.as_ref() {
                 continue;
             }
-            zip.start_file(rel, options)
-                .map_err(|e| tf!("bundle.write_failed", "path" => rel, "e" => e))?;
-            if let Err(e) = std::fs::File::open(dir.join(rel))
+            // smtc2web 拒绝把条目直接放在 zip 根目录的包，统一加上根文件夹前缀。
+            let entry = format!("{root}/{rel}");
+            zip.start_file(&entry, options)
+                .map_err(|e| tf!("bundle.write_failed", "path" => entry, "e" => e))?;
+            if let Err(e) = std::fs::File::open(source.join(rel))
                 .and_then(|mut f| std::io::copy(&mut f, &mut zip))
             {
-                return Err(tf!("bundle.read_failed", "path" => dir.join(rel).display(), "e" => e));
+                return Err(tf!("bundle.read_failed", "path" => source.join(rel).display(), "e" => e));
             }
-            log_info!("{}", tf!("bundle.bundling", "path" => rel));
+            log_info!("{}", tf!("bundle.bundling", "path" => entry));
         }
         zip.finish()
             .map_err(|e| tf!("bundle.zip_finish_failed", "e" => e))?;
@@ -169,15 +207,65 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
         output,
         name,
         version,
+        source,
+        root,
         files: files.len(),
         bytes,
     })
 }
 
+/// 解析实际要打包的目录，优先级从高到低：
+/// 1. 命令行 `--dist` / 配置文件 `dist = "..."` 显式指定的目录（必须含 `theme.toml`）；
+/// 2. 根部已有 `theme.toml`（静态主题，或用户直接指定了产物目录）；
+/// 3. 自动探测 `dist` / `build` / `out` / `.output/public` 下含 `theme.toml` 的目录
+///    （Vite 等项目把清单放在 `public/`，构建后才会复制到产物根目录）；
+/// 4. 只有 `public/theme.toml` 时给出"先构建"的提示。
+fn resolve_source(
+    dir: &Path,
+    explicit: Option<&Path>,
+    config: Option<&BundleConfig>,
+) -> Result<PathBuf, String> {
+    let config_dist = config.and_then(|c| c.dist.as_deref()).map(Path::new);
+    if let Some(dist) = explicit.or(config_dist) {
+        let dist = if dist.is_absolute() {
+            clean(dist)
+        } else {
+            clean(&dir.join(dist))
+        };
+        if !dist.join("theme.toml").is_file() {
+            return Err(tf!("bundle.dist_missing_manifest", "path" => dist.display()));
+        }
+        return Ok(dist);
+    }
+    if dir.join("theme.toml").is_file() {
+        return Ok(dir.to_path_buf());
+    }
+    for candidate in OUTPUT_DIR_CANDIDATES {
+        let path = dir.join(candidate);
+        if path.join("theme.toml").is_file() {
+            log_info!("{}", tf!("bundle.using_output_dir", "path" => path.display()));
+            return Ok(path);
+        }
+    }
+    if dir.join(PUBLIC_MANIFEST).is_file() {
+        return Err(tf!("bundle.build_first", "path" => dir.display()));
+    }
+    Err(tf!(
+        "bundle.no_manifest",
+        "path" => dir.join("theme.toml").display()
+    ))
+}
+
 /// 读取 theme.toml，兼容 `[smtc2web.theme]` 节和顶层写法。
+///
+/// smtc2web 导入 zip 时会对文件内容做字面检查（必须含 `[smtc2web.theme]`），
+/// 这里提前拦截，避免打出安装时才会被拒绝的包。
 fn read_theme(manifest: &Path) -> Result<(String, String), String> {
     let content = std::fs::read_to_string(manifest)
         .map_err(|e| tf!("bundle.read_failed", "path" => manifest.display(), "e" => e))?;
+    if !content.contains("[smtc2web.theme]") {
+        return Err(tr("bundle.manifest_no_section").to_string());
+    }
     let value: toml::Value = toml::from_str(&content)
         .map_err(|e| tf!("bundle.invalid_toml", "e" => e))?;
     let theme = value
@@ -408,24 +496,56 @@ fn is_zip_file(path: &Path) -> bool {
     }
 }
 
-/// 主题名/版本可能包含路径分隔符等字符，文件名里统一替换掉。
-fn safe_file_stem(value: &str) -> String {
-    let stem: String = value
+/// 判断名字能否直接用作 smtc2web 的主题文件夹名。
+///
+/// 规则对齐 smtc2web `theme_manager.rs` 的 `validate_theme_folder`：
+/// zip 上传时文件名（去扩展名）会被当作安装目录名，不合法会直接拒绝导入。
+fn theme_folder_ok(name: &str) -> bool {
+    let invalid = name.is_empty()
+        || name.len() > 100
+        || matches!(name, "." | ".." | "default")
+        || name.ends_with([' ', '.'])
+        || name
+            .chars()
+            .any(|c| c.is_control() || !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ')));
+    !invalid && !crate::init::is_windows_reserved_name(name)
+}
+
+/// 把主题名/版本等任意文本整理成 smtc2web 接受的文件夹/文件名。
+fn safe_theme_folder(value: &str) -> String {
+    let mapped: String = value
         .chars()
         .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '-'
-            } else {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ') {
                 c
+            } else {
+                '-'
             }
         })
         .collect();
-    let stem = stem.trim().trim_end_matches(['.', ' ']);
-    if stem.is_empty() {
-        "theme".to_string()
-    } else {
-        stem.to_string()
+    let mut out = mapped
+        .trim()
+        .trim_end_matches([' ', '.', '-'])
+        .to_string();
+    if out.is_empty() {
+        out = "theme".to_string();
+    } else if out == "default" || crate::init::is_windows_reserved_name(&out) {
+        out = format!("theme-{out}");
     }
+    if out.len() > 100 {
+        while out.len() > 100 {
+            out.pop();
+        }
+        out = out
+            .trim_end_matches([' ', '.', '-'])
+            .trim()
+            .to_string();
+        if out.is_empty() {
+            out = "theme".to_string();
+        }
+    }
+    debug_assert!(theme_folder_ok(&out), "safe_theme_folder 生成了非法名: {out}");
+    out
 }
 
 /// 把相对输出路径解析成绝对路径（与 init 的 `clean` 规则一致）。
@@ -539,16 +659,19 @@ mod tests {
             &dir,
             &BundleOptions {
                 output: Some(&out),
-                force: false,
-                excludes: &[],
-                no_default_excludes: false,
+                ..Default::default()
             },
         )
         .unwrap();
 
         assert_eq!(outcome.name, "demo");
         assert_eq!(outcome.version, "1.2.3");
-        assert_eq!(zip_entries(&out), ["assets/index.js", "index.html", "theme.toml"]);
+        assert_eq!(outcome.root, "demo");
+        // smtc2web 要求 zip 内有且只有一个根文件夹，条目统一带 `<包名>/` 前缀。
+        assert_eq!(
+            zip_entries(&out),
+            ["demo/assets/index.js", "demo/index.html", "demo/theme.toml"]
+        );
         assert!(!dir.join("out/demo.zip.part").exists(), "临时文件应被改名");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -556,24 +679,164 @@ mod tests {
     #[test]
     fn default_output_name_uses_theme_name_and_version() {
         let dir = temp_dir("default-name");
-        write(&dir, "theme.toml", "name = \"my/theme\"\nversion = \"0.2.0\"\n");
+        write(&dir, "theme.toml", "[smtc2web.theme]\nname = \"my/theme\"\nversion = \"0.2.0\"\n");
         write(&dir, "index.html", "<html></html>");
 
+        let outcome = run(&dir, &BundleOptions::default()).unwrap();
+        // 名称里的 `/` 等非法字符被替换，文件落在当前目录；根文件夹与包名一致。
+        assert_eq!(outcome.name, "my/theme");
+        assert_eq!(
+            outcome.output,
+            std::env::current_dir().unwrap().join("my-theme-0.2.0.zip")
+        );
+        assert!(outcome.output.is_file());
+        assert_eq!(
+            zip_entries(&outcome.output),
+            ["my-theme-0.2.0/index.html", "my-theme-0.2.0/theme.toml"]
+        );
+        let _ = std::fs::remove_file(&outcome.output);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_detects_build_output_when_manifest_lives_in_public() {
+        let dir = temp_dir("vite-project");
+        // 源码项目：清单在 public/，构建后才出现在 dist/ 根目录。
+        write(&dir, "public/theme.toml", "[smtc2web.theme]\nname = \"demo\"\nversion = \"1.0.0\"\n");
+        write(&dir, "src/main.ts", "source");
+        write(&dir, "package.json", "{}");
+        write(&dir, "vite.config.ts", "//");
+        write(&dir, "node_modules/lib/a.js", "a");
+        write(&dir, "dist/theme.toml", "[smtc2web.theme]\nname = \"demo\"\nversion = \"1.0.0\"\n");
+        write(&dir, "dist/index.html", "<html></html>");
+        write(&dir, "dist/assets/app.js", "js");
+
+        let out = dir.join("demo.zip");
         let outcome = run(
             &dir,
             &BundleOptions {
-                output: None,
-                force: false,
-                excludes: &[],
-                no_default_excludes: false,
+                output: Some(&out),
+                ..Default::default()
             },
         )
         .unwrap();
-        // 顶层写法也能读取；名称里的 `/` 被替换，文件落在当前目录。
-        assert_eq!(outcome.name, "my/theme");
-        assert_eq!(outcome.output, std::env::current_dir().unwrap().join("my-theme-0.2.0.zip"));
-        assert!(outcome.output.is_file());
-        let _ = std::fs::remove_file(&outcome.output);
+        assert_eq!(outcome.source, dir.canonicalize().unwrap().join("dist"));
+        assert_eq!(outcome.root, "demo");
+        // 打包的是 dist/ 的内容，不是源码目录。
+        assert_eq!(
+            zip_entries(&out),
+            ["demo/assets/app.js", "demo/index.html", "demo/theme.toml"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unbuilt_public_project_hints_to_build() {
+        let dir = temp_dir("unbuilt");
+        write(&dir, "public/theme.toml", "[smtc2web.theme]\nname = \"demo\"\n");
+        write(&dir, "src/App.vue", "<template/>");
+        let err = run(&dir, &BundleOptions::default())
+            .err()
+            .expect("只有 public/theme.toml 时应提示先构建");
+        assert!(err.contains("build"), "错误里应包含构建提示: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explicit_dist_overrides_root_manifest() {
+        let dir = temp_dir("explicit-dist");
+        write(&dir, "theme.toml", "[smtc2web.theme]\nname = \"root-theme\"\n");
+        write(&dir, "index.html", "root");
+        write(&dir, "static/theme.toml", "[smtc2web.theme]\nname = \"built-theme\"\nversion = \"2.0.0\"\n");
+        write(&dir, "static/index.html", "built");
+
+        let out = dir.join("built.zip");
+        let outcome = run(
+            &dir,
+            &BundleOptions {
+                output: Some(&out),
+                dist: Some(Path::new("static")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.name, "built-theme");
+        assert_eq!(zip_entries(&out), ["built/index.html", "built/theme.toml"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dist_without_manifest_errors() {
+        let dir = temp_dir("dist-no-manifest");
+        write(&dir, "public/theme.toml", "[smtc2web.theme]\nname = \"demo\"\n");
+        let err = run(
+            &dir,
+            &BundleOptions {
+                dist: Some(Path::new("dist")),
+                ..Default::default()
+            },
+        )
+        .err()
+        .expect("--dist 指向的目录缺清单时应报错");
+        assert!(err.contains("theme.toml"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_file_can_set_dist() {
+        let dir = temp_dir("config-dist");
+        write(&dir, ".smtc2web-bundle.toml", "dist = \"pkg\"\n");
+        write(&dir, "public/theme.toml", "[smtc2web.theme]\nname = \"ignored\"\n");
+        write(&dir, "pkg/theme.toml", "[smtc2web.theme]\nname = \"cfg\"\nversion = \"1.0.0\"\n");
+        write(&dir, "pkg/index.html", "x");
+
+        let out = dir.join("cfg.zip");
+        let outcome = run(
+            &dir,
+            &BundleOptions {
+                output: Some(&out),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.name, "cfg");
+        assert_eq!(zip_entries(&out), ["cfg/index.html", "cfg/theme.toml"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_without_smtc2web_section_is_rejected() {
+        let dir = temp_dir("no-section");
+        // smtc2web 导入时会字面检查 [smtc2web.theme]，缺了它的包无法安装。
+        write(&dir, "theme.toml", "name = \"demo\"\nversion = \"1.0.0\"\n");
+        write(&dir, "index.html", "x");
+        let err = run(&dir, &BundleOptions::default())
+            .err()
+            .expect("缺 [smtc2web.theme] 节时应报错");
+        assert!(err.contains("[smtc2web.theme]"), "错误里应指明缺失的配置节: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_root_folder_is_sanitized() {
+        let dir = temp_dir("root-sanitize");
+        write(&dir, "theme.toml", "[smtc2web.theme]\nname = \"demo\"\n");
+        write(&dir, "index.html", "x");
+        // 用户自定义的包名含非法字符：根文件夹名清理成 smtc2web 可接受的写法。
+        let out = dir.join("bad #name.zip");
+        let outcome = run(
+            &dir,
+            &BundleOptions {
+                output: Some(&out),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.root, "bad -name");
+        assert_eq!(
+            zip_entries(&out),
+            ["bad -name/index.html", "bad -name/theme.toml"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -589,9 +852,7 @@ mod tests {
             &dir,
             &BundleOptions {
                 output: Some(&out),
-                force: false,
-                excludes: &[],
-                no_default_excludes: false,
+                ..Default::default()
             },
         )
         .err()
@@ -604,12 +865,14 @@ mod tests {
             &BundleOptions {
                 output: Some(&out),
                 force: true,
-                excludes: &[],
-                no_default_excludes: false,
+                ..Default::default()
             },
         )
         .unwrap();
-        assert_eq!(zip_entries(&out), ["index.html", "theme.toml"]);
+        assert_eq!(
+            zip_entries(&out),
+            ["demo/index.html", "demo/theme.toml"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -617,17 +880,9 @@ mod tests {
     fn requires_theme_toml() {
         let dir = temp_dir("no-manifest");
         write(&dir, "index.html", "<html></html>");
-        let err = run(
-            &dir,
-            &BundleOptions {
-                output: None,
-                force: false,
-                excludes: &[],
-                no_default_excludes: false,
-            },
-        )
-        .err()
-        .expect("缺少 theme.toml 时应报错");
+        let err = run(&dir, &BundleOptions::default())
+            .err()
+            .expect("缺少 theme.toml 时应报错");
         assert!(err.contains("theme.toml"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -648,11 +903,11 @@ mod tests {
                 output: Some(&out),
                 force: true,
                 excludes: &["assets".to_string()],
-                no_default_excludes: false,
+                ..Default::default()
             },
         )
         .unwrap();
-        assert_eq!(zip_entries(&out), ["index.html", "theme.toml"]);
+        assert_eq!(zip_entries(&out), ["demo/index.html", "demo/theme.toml"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -668,12 +923,35 @@ mod tests {
             &BundleOptions {
                 output: Some(&out),
                 force: true,
-                excludes: &[],
                 no_default_excludes: true,
+                ..Default::default()
             },
         )
         .unwrap();
-        assert_eq!(zip_entries(&out), ["a.map", "package.json", "theme.toml"]);
+        assert_eq!(
+            zip_entries(&out),
+            ["demo/a.map", "demo/package.json", "demo/theme.toml"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_folder_names_follow_smtc2web_rules() {
+        assert!(theme_folder_ok("my-theme"));
+        assert!(theme_folder_ok("主题_01"));
+        assert!(theme_folder_ok("Some Theme"));
+        assert!(!theme_folder_ok("default"), "与内置主题目录冲突");
+        assert!(!theme_folder_ok("a/b"));
+        assert!(!theme_folder_ok("CON"));
+        assert!(!theme_folder_ok(""), "空名非法");
+        assert!(!theme_folder_ok(&"x".repeat(101)), "超长名非法");
+
+        assert_eq!(safe_theme_folder("My/Theme:v2"), "My-Theme-v2");
+        assert_eq!(safe_theme_folder("  spaced name. "), "spaced name");
+        assert_eq!(safe_theme_folder("default"), "theme-default");
+        assert_eq!(safe_theme_folder("con"), "theme-con");
+        assert_eq!(safe_theme_folder("***"), "theme");
+        let long = safe_theme_folder(&"x".repeat(150));
+        assert!(theme_folder_ok(&long), "清理后的名字必须可用: {long}");
     }
 }

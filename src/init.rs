@@ -860,7 +860,7 @@ pub fn validate_theme_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn is_windows_reserved_name(name: &str) -> bool {
+pub(crate) fn is_windows_reserved_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name);
     let stem = stem.trim_end_matches([' ', '.']).to_ascii_uppercase();
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")

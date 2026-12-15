@@ -182,7 +182,8 @@ fn tool_definitions() -> Value {
                         "items": { "type": "string" },
                         "description": tr("mcp.arg.exclude")
                     },
-                    "no_default_excludes": { "type": "boolean", "description": tr("mcp.arg.no_default_excludes") }
+                    "no_default_excludes": { "type": "boolean", "description": tr("mcp.arg.no_default_excludes") },
+                    "dist": { "type": "string", "description": tr("mcp.arg.bundle_dist") }
                 },
                 "additionalProperties": false
             }
@@ -278,6 +279,7 @@ fn bundle_tool(args: &Value) -> Value {
         .get("output")
         .and_then(Value::as_str)
         .map(PathBuf::from);
+    let dist = args.get("dist").and_then(Value::as_str).map(PathBuf::from);
     let excludes: Vec<String> = args
         .get("exclude")
         .and_then(Value::as_array)
@@ -296,6 +298,7 @@ fn bundle_tool(args: &Value) -> Value {
             force: flag(args, "force"),
             excludes: &excludes,
             no_default_excludes: flag(args, "no_default_excludes"),
+            dist: dist.as_deref(),
         },
     ) {
         Ok(outcome) => text_result(tf!(
@@ -303,6 +306,7 @@ fn bundle_tool(args: &Value) -> Value {
             "name" => outcome.name,
             "version" => outcome.version,
             "path" => outcome.output.display(),
+            "root" => outcome.root,
             "n" => outcome.files,
             "size" => outcome.bytes
         )),
