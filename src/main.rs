@@ -264,28 +264,12 @@ pub(crate) fn config_process_filter() -> Option<String> {
 /* ======================== 媒体线程（移植自 dev.rs dev_media_worker） ======================== */
 
 pub(crate) fn media_worker(state: Shared, process_filter: String) {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        if let Err(e) = media::smtc::run_event_driven(state, &process_filter) {
+        if let Err(e) = media::run(&state, &process_filter) {
             eprintln!("{}", tf!("msg.media_worker_failed", "e" => e));
             log_error!("{}", tf!("msg.media_worker_failed_log", "e" => e));
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        use media::MediaSession;
-        let session = match media::PlatformSession::new(&process_filter) {
-            Ok(s) => s,
-            Err(e) => {
-                let message = tf!("msg.media_session_failed", "e" => e);
-                eprintln!("{}", message);
-                log_error!("{}", tf!("msg.media_session_failed_log", "e" => e));
-                return;
-            }
-        };
-
-        media::poll_media_loop(&session, &state, &CURRENT_APP_ID, &CURRENT_APP_DISPLAY_NAME);
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]

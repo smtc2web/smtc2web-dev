@@ -1,152 +1,100 @@
-use std::collections::HashMap;
-use std::sync::Mutex;
+//! 基于 mediacollector 的媒体会话采集。
+//!
+//! Windows SMTC 与 Linux MPRIS 的差异由 mediacollector 屏蔽，这里只保留一份
+//! 跨平台的事件循环：把 `mediacollector::SessionInfo` 映射成 crate 共享的
+//! `Song`，写入 `Shared` 状态供服务器/SSE 使用。
 
-static ALBUM_ART_CACHE: std::sync::LazyLock<Mutex<HashMap<String, (String, u64)>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+use crate::{CURRENT_APP_DISPLAY_NAME, CURRENT_APP_ID, Shared, Song, format_duration};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use mediacollector::{ArtworkSource, Manager, Selection};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, Default)]
-pub struct SessionInfo {
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub is_playing: bool,
-    pub position_secs: u64,
-    pub duration_secs: u64,
-    pub app_id: String,
-    pub app_name: String,
-}
+/// 运行媒体采集循环，直到进程退出。返回的错误信息用于展示初始化失败原因。
+pub(crate) fn run(state: &Shared, process_filter: &str) -> Result<(), String> {
+    let manager = Manager::new().map_err(|e| format!("{e:?}"))?;
+    let selection = Selection::with_app_filter(process_filter);
+    let events = manager.events();
 
-#[cfg(target_os = "linux")]
-pub trait MediaSession: Send + 'static {
-    fn new(process_filter: &str) -> Result<Self, String>
-    where
-        Self: Sized;
-    fn poll_current(&self) -> Option<SessionInfo>;
-    fn get_album_art_base64(&self, artist: &str, title: &str, album: &str) -> Option<String>;
-}
-
-pub(crate) fn generate_song_id(title: &str, artist: &str, album: &str) -> String {
-    format!("{}|{}|{}", title, artist, album)
-}
-
-pub(crate) fn matches_process_filter(filter: &str, id: &str, name: &str) -> bool {
-    let filter = filter.trim();
-    if filter == "*" || filter.is_empty() {
-        return true;
-    }
-    let id_lower = id.to_lowercase();
-    let name_lower = name.to_lowercase();
-    filter.lines().any(|line| {
-        let pattern = line.trim().to_lowercase();
-        if pattern.is_empty() {
-            return false;
-        }
-        id_lower.contains(&pattern) || name_lower.contains(&pattern)
-    })
-}
-
-pub(crate) fn get_cached_album_art(song_id: &str) -> Option<String> {
-    let cache = ALBUM_ART_CACHE.lock().unwrap();
-    cache.get(song_id).map(|(art, _)| art.clone())
-}
-
-pub(crate) fn set_cached_album_art(song_id: &str, art: String) {
-    let mut cache = ALBUM_ART_CACHE.lock().unwrap();
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    cache.insert(song_id.to_string(), (art, timestamp));
-
-    if cache.len() > 30 {
-        let mut entries: Vec<_> = cache.iter().collect();
-        entries.sort_by_key(|e| std::cmp::Reverse(e.1.1));
-        let to_remove: Vec<String> = entries.iter().skip(30).map(|(k, _)| (*k).clone()).collect();
-        for key in to_remove {
-            cache.remove(key.as_str());
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-pub mod smtc;
-
-#[cfg(target_os = "linux")]
-mod mpris;
-#[cfg(target_os = "linux")]
-pub type PlatformSession = mpris::MprisSession;
-
-// ponytail: shared Linux polling loop — deduplicates lib.rs and dev.rs
-#[cfg(target_os = "linux")]
-pub(crate) fn poll_media_loop(
-    session: &impl MediaSession,
-    state: &crate::Shared,
-    app_id_global: &std::sync::Mutex<String>,
-    app_name_global: &std::sync::Mutex<String>,
-) {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    let mut last_song = crate::Song::default();
+    let mut last_song = Song::default();
     let mut last_position = None::<String>;
-    let mut last_song_id = String::new();
-    let mut last_art_update = 0u64;
+    // 封面按歌曲缓存 data URI，避免每轮循环重复 base64 编码。
+    // mediacollector 内部已有按曲目的 artwork 缓存，这里只是省去重复编码。
+    let mut cached_art: Option<(String, String)> = None;
 
     loop {
-        let mut current_song = crate::Song::default();
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        current_song.last_update = timestamp;
+        let mut current_song = Song {
+            last_update: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            ..Song::default()
+        };
 
-        if let Some(info) = session.poll_current() {
-            *app_id_global.lock().unwrap() = info.app_id.clone();
-            *app_name_global.lock().unwrap() = info.app_name.clone();
+        match manager.current(&selection) {
+            Some(info) => {
+                *CURRENT_APP_ID.lock().unwrap() = info.app.id.clone();
+                *CURRENT_APP_DISPLAY_NAME.lock().unwrap() = info.app.display_name().to_string();
+                current_song.is_playing = info.status.is_playing();
 
-            current_song.is_playing = info.is_playing;
-            current_song.title = info.title;
-            current_song.artist = info.artist;
-            current_song.album = info.album;
+                if let Some(track) = info.track.as_ref() {
+                    current_song.title = track.title.clone().unwrap_or_default();
+                    current_song.artist = track.artists.join(", ");
+                    current_song.album = track.album.clone().unwrap_or_default();
 
-            let current_song_id = generate_song_id(
-                &current_song.title,
-                &current_song.artist,
-                &current_song.album,
-            );
-            let cached_art = get_cached_album_art(&current_song_id);
+                    let song_id =
+                        format!("{}|{}|{}", current_song.title, current_song.artist, current_song.album);
 
-            let should_fetch_art = cached_art.is_none()
-                || (current_song_id != last_song_id
-                    && timestamp.saturating_sub(last_art_update) > 30);
+                    // 封面：库已解析出字节的转成 data URI；http(s) 等 URL 不抓取。
+                    match track.artwork.as_ref().map(|a| &a.source) {
+                        Some(ArtworkSource::Bytes(_)) => {
+                            let stale = cached_art.as_ref().is_none_or(|(id, _)| *id != song_id);
+                            if stale
+                                && let Some(artwork) = track.artwork.as_ref()
+                                && let Some(bytes) = artwork.bytes()
+                            {
+                                let mime = artwork.mime().unwrap_or("image/jpeg");
+                                let uri =
+                                    format!("data:{};base64,{}", mime, STANDARD.encode(bytes));
+                                cached_art = Some((song_id.clone(), uri));
+                            }
+                            current_song.album_art = cached_art
+                                .as_ref()
+                                .filter(|(id, _)| *id == song_id)
+                                .map(|(_, uri)| uri.clone());
+                        }
+                        _ => {
+                            if cached_art
+                                .as_ref()
+                                .is_some_and(|(id, _)| *id != song_id)
+                            {
+                                cached_art = None;
+                            }
+                        }
+                    }
 
-            if should_fetch_art {
-                current_song.album_art = session.get_album_art_base64(
-                    &current_song.artist,
-                    &current_song.title,
-                    &current_song.album,
-                );
-                if let Some(ref art) = current_song.album_art {
-                    set_cached_album_art(&current_song_id, art.clone());
+                    if let Some(duration) = track.duration.filter(|d| !d.is_zero()) {
+                        let position = info.position_at(Instant::now()).unwrap_or_default();
+                        let pos_secs = position.as_secs();
+                        let dur_secs = duration.as_secs();
+                        current_song.position = Some(format_duration(pos_secs));
+                        current_song.duration = Some(format_duration(dur_secs));
+                        let pct = (pos_secs as f64 * 100.0) / dur_secs as f64;
+                        current_song.pct = Some((pct * 10.0).round() / 10.0);
+                    }
                 }
-                last_song_id = current_song_id;
-                last_art_update = timestamp;
-            } else {
-                current_song.album_art = cached_art;
             }
-
-            if info.duration_secs > 0 {
-                current_song.position = Some(crate::format_duration(info.position_secs));
-                current_song.duration = Some(crate::format_duration(info.duration_secs));
-                let pct = (info.position_secs as f64 * 100.0) / info.duration_secs as f64;
-                current_song.pct = Some((pct * 10.0).round() / 10.0);
+            None => {
+                if last_song != Song::default() || cached_art.is_some() {
+                    *state.write().unwrap() = Song::default();
+                    *CURRENT_APP_ID.lock().unwrap() = String::new();
+                    *CURRENT_APP_DISPLAY_NAME.lock().unwrap() = String::new();
+                    last_song = Song::default();
+                    last_position = None;
+                    cached_art = None;
+                }
+                wait(&events, Duration::from_millis(500));
+                continue;
             }
-        } else {
-            *state.write().unwrap() = crate::Song::default();
-            last_song = crate::Song::default();
-            last_position = None;
-            std::thread::sleep(Duration::from_millis(500));
-            continue;
         }
 
         let should_update = current_song.is_playing != last_song.is_playing
@@ -155,7 +103,7 @@ pub(crate) fn poll_media_loop(
             || current_song.artist != last_song.artist
             || current_song.album != last_song.album
             || current_song.album_art != last_song.album_art
-            || timestamp.saturating_sub(last_song.last_update) > 10;
+            || current_song.last_update.saturating_sub(last_song.last_update) > 10;
 
         if should_update {
             *state.write().unwrap() = current_song.clone();
@@ -163,10 +111,16 @@ pub(crate) fn poll_media_loop(
             last_position = current_song.position.clone();
         }
 
-        let sleep_duration = match current_song.is_playing {
-            true => Duration::from_millis(200),
-            false => Duration::from_millis(1000),
+        let tick = if current_song.is_playing {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_millis(1000)
         };
-        std::thread::sleep(sleep_duration);
+        wait(&events, tick);
     }
+}
+
+/// 等待事件或超时，两者都唤醒主循环，兼顾即时响应与位置插值刷新。
+fn wait(events: &mediacollector::EventReceiver, timeout: Duration) {
+    let _ = events.recv_timeout(timeout);
 }
