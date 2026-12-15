@@ -1,6 +1,6 @@
 [package]
 name = "smtc2web-dev"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 description = "Command-line web preview server for smtc2web themes"
 license = "MIT"
