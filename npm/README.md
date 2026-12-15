@@ -21,6 +21,9 @@ pnpm add -g @smtc2web/dev
 | Windows x64 | `@smtc2web/dev-win32-x64` |
 | Windows arm64 | `@smtc2web/dev-win32-arm64` |
 
+正在播放信息在 Windows（系统 SMTC）与 Linux（MPRIS / D-Bus）上采集；
+macOS 上 `init` / `bundle` / `mcp` 一切正常，只有 `/api/now` 没有播放数据。
+
 其他平台请从源码安装：
 
 ```bash

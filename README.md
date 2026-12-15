@@ -190,6 +190,31 @@ smtc2web-dev [PATH] [OPTIONS]
 - 只有 `index.html` 时：以静态模式提供文件，并通过 SSE 在文件变化时自动刷新页面；
 - 无论哪种模式都会提供 `GET /api/now`，返回当前播放信息（字段与 smtc2web 一致）。
 
+### 播放信息来源与平台支持
+
+正在播放的数据由 [mediacollector](https://github.com/smtc2web/mediacollector) 采集：
+它在 Windows 上读取系统 SMTC，在 Linux 上读取 MPRIS（D-Bus），并统一成同一套会话、
+播放状态与封面接口，本工具不再自己实现这两条协议。
+
+| 平台 | 支持情况 | 采集节奏 |
+| --- | --- | --- |
+| Windows x64 / arm64 | ✅ SMTC | 订阅系统会话事件即时唤醒，另有轮询兜底 |
+| Linux x64 / arm64 | ✅ MPRIS（D-Bus） | 播放中约 500 ms、空闲约 1 s 轮询一次 |
+| macOS | ❌ 无播放数据 | `/api/now` 返回默认空 `Song`，其余功能不受影响 |
+
+封面只在库已读出图片字节时内嵌成 `album_art` 的 data URI（单张上限 10 MiB）；
+播放器只给出远程 `http(s)` 封面地址时不会抓取，此时 `album_art` 为空。
+
+Linux 运行时依赖 `libdbus-1.so.3` 与一个 D-Bus 会话总线（桌面发行版默认就有）；
+从源码编译（`cargo install smtc2web-dev`）还需要开发包与 `pkg-config`：
+
+```bash
+# Debian / Ubuntu
+sudo apt install libdbus-1-dev pkg-config
+```
+
+npm 分发的 Linux 预编译包是 `*-linux-gnu` 动态链接二进制，没有把 D-Bus 静态打进去。
+
 ## MCP 服务
 
 `mcp` 子命令以 stdio 方式启动一个 [MCP](https://modelcontextprotocol.io) 服务端，

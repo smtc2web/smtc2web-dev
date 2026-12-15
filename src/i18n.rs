@@ -357,14 +357,6 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
         "msg.media_worker_failed_log",
         "Media event worker failed: {e}",
     ),
-    (
-        "msg.media_session_failed",
-        "Error: failed to create a media session: {e}",
-    ),
-    (
-        "msg.media_session_failed_log",
-        "Failed to create a media session: {e}",
-    ),
     ("msg.tokio_runtime", "Failed to create the tokio runtime"),
     (
         "msg.unknown_template",
@@ -997,14 +989,12 @@ pub static ZH: &[(&str, &str)] = &[
     /* ---------- main ---------- */
     (
         "msg.media_worker_failed",
-        "错误: Dev media event worker failed: {e}",
+        "错误: 媒体事件工作线程失败: {e}",
     ),
     (
         "msg.media_worker_failed_log",
-        "Dev media event worker failed: {e}",
+        "媒体事件工作线程失败: {e}",
     ),
-    ("msg.media_session_failed", "错误: 创建媒体会话失败: {e}"),
-    ("msg.media_session_failed_log", "创建媒体会话失败: {e}"),
     ("msg.tokio_runtime", "无法创建 tokio 运行时"),
     ("msg.unknown_template", "错误: 未知的框架模板 '{template}'"),
     ("msg.error_suffix", "错误: {e}"),
