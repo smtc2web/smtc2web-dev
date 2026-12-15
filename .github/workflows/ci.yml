@@ -15,9 +15,11 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # Linux 媒体路径（mpris/dbus）需要系统库
+      # Linux 媒体采集（mediacollector 的 MPRIS 后端）需要系统库
       - name: Install Linux media deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - run: cargo check --all-targets
       - run: cargo clippy --all-targets -- -D warnings
+      # 迁移到 mediacollector 后媒体层只剩 126 行，靠测试守住 /api/now 的字段语义
+      - run: cargo test --locked
