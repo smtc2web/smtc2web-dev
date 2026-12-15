@@ -19,7 +19,11 @@ jobs:
       - name: Install Linux media deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
-      - run: cargo check --all-targets
-      - run: cargo clippy --all-targets -- -D warnings
+      # 三步都带 `--locked`：不带的话前两步会顺手把 runner 里的 Cargo.lock 改
+      # 成新版本的，第 3 步再检查就永远测不出「lock 与 Cargo.toml 不同步」。
+      # v0.3.3 的 tag 就是这么漏过去的：lock 里还写着 0.3.2，CI 全绿，
+      # release.yml 的 `cargo build --release --locked` 四个平台一起红。
+      - run: cargo check --all-targets --locked
+      - run: cargo clippy --all-targets --locked -- -D warnings
       # 迁移到 mediacollector 后媒体层只剩 126 行，靠测试守住 /api/now 的字段语义
       - run: cargo test --locked
