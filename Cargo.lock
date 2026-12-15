@@ -556,9 +556,9 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "mediacollector"
-version = "0.0.1"
+version = "0.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61dd747609d24cc2857456e4d19229f09f5b7b5dacd9ab0728bc7c7b9df6c12c"
+checksum = "006b15704516c24a15a56254a1b242e8b525278117eb924cdbab337c5e91ca2c"
 dependencies = [
  "mpris",
  "percent-encoding",
@@ -832,7 +832,7 @@ checksum = "ba467056f1b547ed52077911161fc86985becbc60e8e1857c8a144dab0def891"
 
 [[package]]
 name = "smtc2web-dev"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64",
  "clap",

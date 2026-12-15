@@ -1,6 +1,6 @@
 [package]
 name = "smtc2web-dev"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 description = "Command-line web preview server for smtc2web themes"
 license = "MIT"
@@ -14,7 +14,9 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # 跨平台媒体会话采集（Windows SMTC / Linux MPRIS），替代原先手写的 src/media 平台代码。
-mediacollector = "0.0.1"
+# 必须 >=0.0.2：0.0.1 的 Windows 后端在 WinRT 操作结束前就取结果，SMTC 会话永远为空。
+# 注意 0.0.x 的脱字号只允许 patch 位以下，升级要显式改这里，不会自动带上。
+mediacollector = "0.0.2"
 mime_guess = "2.0"
 notify = "6"
 open = "5.0"
