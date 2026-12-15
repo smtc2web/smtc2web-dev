@@ -22,7 +22,7 @@ smtc2web-dev -L zh bundle dist             # 中文打包输出
 
 语言参数在 clap 解析前处理，因此不会出现在 `--help` 的 Options 列表里；
 帮助文本末尾会提示可用的切换方式。切换语言会影响帮助、日志、运行结果以及
-`init` 生成的 README / theme.toml 描述；模板源码中的示例代码文字保持不变。
+`init` 生成的 README / AGENTS.md / theme.toml 描述；模板源码中的示例代码文字保持不变。
 
 ## 安装
 
@@ -84,7 +84,7 @@ smtc2web-dev bundle dist
 - `.gitignore`：忽略依赖、构建产物与环境变量等常见文件（脚手架已生成时合并，不覆盖你的规则）；
 - `src/lib/smtc2web.ts`：读取 `GET /api/now` 的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；
 - 各框架的示例组件与样式：背景透明、贴合浏览器源尺寸，可直接改成自己的样子；
-- `README.md`、以及 `package.json` 里的 `smtc2web:dev` 脚本。
+- `README.md` 与 `AGENTS.md`（给 AI 编码代理看的主题开发约定），以及 `package.json` 里的 `smtc2web:dev` 脚本。
 
 ### 用法
 

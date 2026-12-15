@@ -5,7 +5,7 @@
 //!    `--in-place` 时直接在目标目录执行，否则在临时目录执行后合并进来；
 //! 2. 写入 `public/theme.toml`，构建时复制到产物根目录，让 smtc2web 能识别这个主题；
 //! 3. 用读取 `/api/now` 的示例代码替换脚手架的默认示例，并删除被替代的文件；
-//! 4. 补上 README 与 package.json 脚本。
+//! 4. 补上 README、AGENTS.md 与 package.json 脚本。
 //!
 //! 用户已有的文件默认不会被改动，除非显式 `--overwrite`（覆盖前先备份）。
 //! 所有模板文件都在编译期嵌入二进制，因此安装后的单个可执行文件也能离线生成主题。
@@ -38,7 +38,7 @@ pub struct Template {
     pub id: &'static str,
     /// 官方脚手架命令（不含 npx 前缀）。
     command: &'static [&'static str],
-    /// 示例代码入口说明的翻译键（`init.doc.*`），会写进 README。
+    /// 示例代码入口说明的翻译键（`init.doc.*`），会写进 README 与 AGENTS.md。
     doc_key: &'static str,
     pub files: &'static [TemplateFile],
 }
@@ -475,11 +475,17 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         Err(e) => log_warn!("{}", tf!("init.update_gitignore_failed", "e" => e)),
     }
 
-    // 6. 生成 README（已有项目且已有 README 时保留用户的）。
+    // 6. 生成 README 与 AGENTS.md（已有项目且已有同名文件时保留用户的）。
     let readme = dir.join("README.md");
     if !readme.exists() || !had_existing_project {
         let _ = std::fs::write(&readme, render_theme_readme(template, &vars));
         written.push("README.md");
+    }
+    // AGENTS.md 不会被脚手架生成，用户也常让代理改它；只在缺失时补齐，避免重复 init 覆盖用户内容。
+    let agents = dir.join("AGENTS.md");
+    if !agents.exists() {
+        let _ = std::fs::write(&agents, render_theme_agents(template, &vars));
+        written.push("AGENTS.md");
     }
     if written_gitignore {
         written.push(".gitignore");
@@ -933,7 +939,7 @@ impl Drop for TempDir {
     }
 }
 
-/* ======================== README ======================== */
+/* ======================== README / AGENTS.md ======================== */
 
 fn render_theme_readme(template: &'static Template, vars: &[(&str, &str)]) -> String {
     let get = |key: &str| {
@@ -961,6 +967,23 @@ fn render_theme_readme(template: &'static Template, vars: &[(&str, &str)]) -> St
         "readme.body",
         "name" => get("name"),
         "slug" => slug,
+        "install" => pm_install,
+        "run" => pm_run,
+        "doc" => template.doc(),
+    )
+}
+
+/// 默认 AGENTS.md：给 AI 编码代理看的主题开发约定。
+fn render_theme_agents(template: &'static Template, vars: &[(&str, &str)]) -> String {
+    let name = vars
+        .iter()
+        .find(|(k, _)| *k == "name")
+        .map(|(_, v)| *v)
+        .unwrap_or_default();
+    let (pm_run, pm_install) = crate::package_manager_commands();
+    tf!(
+        "agents.body",
+        "name" => name,
         "install" => pm_install,
         "run" => pm_run,
         "doc" => template.doc(),
@@ -1200,6 +1223,31 @@ mod tests {
         assert!(dir.join("public/theme.toml").is_file());
         assert!(dir.join("src/App.vue").is_file());
         assert!(dir.join("src/lib/smtc2web.ts").is_file());
+        assert!(dir.join("AGENTS.md").is_file());
+        // AGENTS.md 的占位符必须被替换，且包含主题开发约定。
+        let agents = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+        assert!(!agents.contains("{name}"), "AGENTS.md 仍有未替换的占位符");
+        assert!(agents.contains("/api/now"));
+        // 重复 init 不得覆盖用户改过的 AGENTS.md。
+        std::fs::write(dir.join("AGENTS.md"), "USER AGENTS").unwrap();
+        run(
+            &dir,
+            &InitOptions {
+                template: Template::by_id("vue").unwrap(),
+                name: Some("demo-theme"),
+                author: Some("tester"),
+                overwrite: &[],
+                in_place: true,
+                no_scaffold: true,
+                extra_args: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(),
+            "USER AGENTS",
+            "重复 init 应保留用户的 AGENTS.md"
+        );
         // 模板占位符必须被替换
         let manifest = std::fs::read_to_string(dir.join("public/theme.toml")).unwrap();
         assert!(!manifest.contains("{{"), "theme.toml 仍有未替换的占位符");

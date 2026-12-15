@@ -585,6 +585,48 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \nwith the theme page's \"Install from Git\" action.\
 \n",
     ),
+    (
+        "agents.body",
+        "\
+# {name}\
+\n\
+\nA smtc2web theme project: a static page that smtc2web renders over the media\
+\nit is currently playing. Read this file before changing any code.\
+\n\
+\n## Layout\
+\n\
+\n- {doc}\
+\n- `public/theme.toml`: theme manifest. Keep the `[smtc2web.theme]` section;\
+\n  smtc2web refuses themes without it.\
+\n\
+\n## Commands\
+\n\
+\n```bash\
+\n# Install dependencies\
+\n{install}\
+\n\
+\n# Dev preview: smtc2web-dev starts the framework dev server and reverse-proxies /api/now\
+\nsmtc2web-dev --dev\
+\n\
+\n# Production build\
+\n{run} build\
+\n\
+\n# Zip the build output for publishing\
+\nsmtc2web-dev bundle <build-output-dir>\
+\n```\
+\n\
+\n## Rules\
+\n\
+\n- Playback data comes from `GET /api/now` only. Reuse the helpers in the\
+\n  theme's `smtc2web.ts` client (`watchNow` / `fetchNow` / `applyFontFamily`)\
+\n  instead of re-implementing polling.\
+\n- In production the page is served by smtc2web, so `fetch` must use relative\
+\n  paths — never hardcode hostnames or ports.\
+\n- The page overlays the player: keep the background transparent unless the\
+\n  theme explicitly needs an opaque surface.\
+\n- Run a production build to verify changes before finishing.\
+\n",
+    ),
     /* ---------- bundle ---------- */
     (
         "bundle.invalid_dir",
@@ -1079,6 +1121,46 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n上传 ZIP 到 smtc2web 的主题页，或者推送到 Git 仓库后用主题页的\
 \n「从 Git 安装」功能安装。\
+\n",
+    ),
+    (
+        "agents.body",
+        "\
+# {name}\
+\n\
+\n一个 smtc2web 主题项目：静态页面，由 smtc2web 叠加渲染在当前播放的媒体之上。\
+\n修改代码前请先读完本文件。\
+\n\
+\n## 结构\
+\n\
+\n- {doc}\
+\n- `public/theme.toml`：主题清单。必须保留 `[smtc2web.theme]` 配置节，\
+\n  缺了它 smtc2web 不会加载这个主题。\
+\n\
+\n## 常用命令\
+\n\
+\n```bash\
+\n# 安装依赖\
+\n{install}\
+\n\
+\n# 开发预览：smtc2web-dev 会同时启动框架 dev server 并反向代理 /api/now\
+\nsmtc2web-dev --dev\
+\n\
+\n# 生产构建\
+\n{run} build\
+\n\
+\n# 把构建产物打包成可上传的 zip\
+\nsmtc2web-dev bundle <构建产物目录>\
+\n```\
+\n\
+\n## 约定\
+\n\
+\n- 播放数据只来自 `GET /api/now`。请复用 `smtc2web.ts` 客户端里的\
+\n  `watchNow` / `fetchNow` / `applyFontFamily`，不要另写轮询。\
+\n- 正式使用时页面由 smtc2web 提供，`fetch` 一律使用相对路径，\
+\n  不要写死域名或端口。\
+\n- 页面是叠在播放器上的：背景保持透明，除非主题确实需要不透明底板。\
+\n- 改完代码后先跑一次生产构建验证，再提交。\
 \n",
     ),
     /* ---------- bundle ---------- */
