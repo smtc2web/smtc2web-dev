@@ -119,11 +119,13 @@ jobs:
             local name="${pkg##*/}"
             local url="https://registry.npmjs.org/${pkg}/-/${name}-${version}.tgz"
             local i
-            for i in $(seq 1 30); do
-              if curl -fsSI "${url}" >/dev/null 2>&1; then
+            # npm 元数据先就绪，tarball 可能要十几分钟才出现在 CDN 上；
+            # HEAD 与 GET 都试一下，避免个别 CDN 对 HEAD 的短暂不一致。
+            for i in $(seq 1 40); do
+              if curl -fsSI "${url}" >/dev/null 2>&1 || curl -fsS -o /dev/null "${url}" >/dev/null 2>&1; then
                 return 0
               fi
-              sleep 10
+              sleep 30
             done
             return 1
           }
@@ -143,7 +145,7 @@ jobs:
             ( cd "${dir}" && npm publish --access public --provenance )
             echo "::endgroup::"
             if ! verify_tarball "${pkg}"; then
-              echo "::error::${pkg}@${version} 发布后 tarball 长时间不可下载（npm 侧处理延迟），请检查 registry 状态"
+              echo "::error::${pkg}@${version} 发布 20 分钟后 tarball 仍不可下载（npm 侧处理延迟），请检查 registry 状态"
               exit 1
             fi
             echo "${pkg}@${version} 已发布且可下载"
