@@ -158,14 +158,13 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     let root = safe_theme_folder(&stem);
 
     // 输出到主题目录内部时，不要把自己（以及上次残留的临时文件）打进包里。
-    let output_rel = output
-        .strip_prefix(strip_verbatim(&source))
-        .ok()
-        .map(|p| p.to_string_lossy().replace('\\', "/"));
-    let tmp_rel = output_rel.as_ref().map(|p| format!("{}.part", p));
+    // 临时文件的条目名也从真实路径推导，不按字符串拼 ".part"：扩展名写法不同
+    // 时 with_extension 的结果与拼接结果对不上。
+    let tmp = output.with_extension("zip.part");
+    let output_rel = relative_entry(&source, &output);
+    let tmp_rel = relative_entry(&source, &tmp);
 
     // 6. 写入 zip：先写临时文件，成功后再改名，避免失败时留下半个包。
-    let tmp = output.with_extension("zip.part");
     let file = std::fs::File::create(&tmp)
         .map_err(|e| tf!("bundle.create_failed", "path" => tmp.display(), "e" => e))?;
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
@@ -173,7 +172,7 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
 
     let write_result = (|| -> Result<(), String> {
         for rel in &files {
-            if Some(rel) == output_rel.as_ref() || Some(rel) == tmp_rel.as_ref() {
+            if same_entry(rel, output_rel.as_deref()) || same_entry(rel, tmp_rel.as_deref()) {
                 continue;
             }
             // smtc2web 拒绝把条目直接放在 zip 根目录的包，统一加上根文件夹前缀。
@@ -573,6 +572,51 @@ fn strip_verbatim(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// 输出文件落在主题目录内时，返回它在包里的相对条目名（`/` 分隔），否则 `None`。
+///
+/// `source` 经过 `canonicalize`，而 `output` 只是词法拼出的绝对路径，Windows 上
+/// 两者写法可能不同：8.3 短名（GitHub Windows Runner 的 `%TEMP%` 就是
+/// `C:\Users\RUNNER~1\...`）、目录名大小写、junction 与符号链接，都会让词法
+/// `strip_prefix` 失配。失配等于自检整体失效——刚写出的 zip 会被打进自己包里
+/// （条目 `demo/demo.zip`）。所以直接剥离失败时改用 `canonicalize` 父目录再拼回
+/// 文件名重试，短名、大小写、链接这几类差异都会被 `canonicalize` 归一。
+fn relative_entry(source: &Path, output: &Path) -> Option<String> {
+    let root = strip_verbatim(source);
+    let direct = strip_verbatim(output)
+        .strip_prefix(&root)
+        .ok()
+        .map(|p| p.to_path_buf());
+    let rel = match direct {
+        Some(rel) => rel,
+        None => {
+            let parent = output.parent()?;
+            let name = output.file_name()?;
+            let canonical_parent = strip_verbatim(&std::fs::canonicalize(parent).ok()?);
+            canonical_parent
+                .join(name)
+                .strip_prefix(&root)
+                .ok()?
+                .to_path_buf()
+        }
+    };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    (!rel.is_empty()).then_some(rel)
+}
+
+/// 判断遍历到的条目是否就是输出文件（或它的临时文件）本身。
+/// `files` 里的名字来自目录项，也就是磁盘上的真实写法；输出名来自调用方的拼写，
+/// Windows 文件系统不区分大小写，两者可能只差在大小写，因此该平台忽略 ASCII 差异。
+fn same_entry(rel: &str, target: Option<&str>) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    if cfg!(windows) {
+        rel.eq_ignore_ascii_case(target)
+    } else {
+        rel == target
+    }
+}
+
 fn clean(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
@@ -889,6 +933,45 @@ mod tests {
         .unwrap();
         assert_eq!(
             zip_entries(&out),
+            ["demo/index.html", "demo/theme.toml"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 回归：输出路径的写法与 `canonicalize` 的结果不一致时，仍然不能把自己打进包里。
+    /// CI 的 Windows Runner 上 `%TEMP%` 是 8.3 短名（`C:\Users\RUNNER~1\...`），
+    /// 词法 `strip_prefix` 与之失配，旧实现因此多打出条目 `demo/demo.zip`。
+    /// 这里用大小写不同的拼写复现同一类失配（Windows 忽略大小写，同一份文件可写）。
+    #[cfg(windows)]
+    #[test]
+    fn self_exclusion_survives_path_spelling() {
+        let dir = temp_dir("spelling");
+        write(&dir, "theme.toml", "[smtc2web.theme]\nname = \"demo\"\n");
+        write(&dir, "index.html", "<html></html>");
+        let spelled = std::path::PathBuf::from(dir.to_string_lossy().to_uppercase());
+        // 先探一下环境是否接受变体拼写的写入：只认原样路径的沙箱会失败，那就跳过；
+        // CI 的 Windows Runner 是真文件系统，不会有这个问题。
+        if std::fs::write(spelled.join("probe"), "x").is_err() {
+            eprintln!("跳过：环境不接受变体拼写 {spelled:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let _ = std::fs::remove_file(spelled.join("probe"));
+        // 旧包按大写拼写写入：目录遍历拿到的条目名是磁盘上的 "DEMO.ZIP"，
+        // 而下面传给 bundle 的输出名是小写 "demo.zip"，两者只差大小写。
+        std::fs::write(dir.join("DEMO.ZIP"), "old").unwrap();
+
+        run(
+            &dir,
+            &BundleOptions {
+                output: Some(&spelled.join("demo.zip")),
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            zip_entries(&spelled.join("demo.zip")),
             ["demo/index.html", "demo/theme.toml"]
         );
         let _ = std::fs::remove_dir_all(&dir);
