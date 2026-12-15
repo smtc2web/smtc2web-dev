@@ -301,7 +301,7 @@ Framework templates (select with --template, default vue):\
     ),
     (
         "cli.bundle.output",
-        "Output zip file (defaults to <name>-<version>.zip; a path ending in .zip is treated as a file, otherwise as a directory)",
+        "Output zip file (defaults to <name>.zip; a path ending in .zip is treated as a file, otherwise as a directory)",
     ),
     ("cli.bundle.force", "Overwrite an existing output file"),
     (
@@ -327,8 +327,10 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \nBuild output resolution (for projects whose theme.toml lives in public/, e.g. Vite):\
 \n  explicit --dist / config `dist` > auto-detect dist, build, out, .output/public\
 \n\
-\nZip layout: every entry is wrapped in a single root folder named after the zip file,\
-\nthe structure the smtc2web theme import requires (<root>/theme.toml, ...).\
+\nZip layout: every entry is wrapped in a single root folder named after the zip file\
+\n(the structure the smtc2web theme import requires: <root>/theme.toml, ...).\
+\nThe default zip name is <theme-name>.zip without a version suffix: smtc2web installs\
+\nthe theme under the zip's file name, so re-importing the same name upgrades in place.\
 \n\
 \nPut a .smtc2web-bundle.toml in the theme directory to customize:\
 \n  exclude = [\"*.ts\", \"src\"]   # extra glob patterns to exclude\
@@ -339,7 +341,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n  smtc2web-dev bundle                    Bundle the current project (auto-detects dist/)\
 \n  smtc2web-dev bundle dist               Bundle the dist directory explicitly\
 \n  smtc2web-dev bundle --dist static      Bundle a custom build output directory\
-\n  smtc2web-dev bundle dist -o build/     Write to build/<name>-<version>.zip\
+\n  smtc2web-dev bundle dist -o build/     Write to build/<name>.zip\
 \n  smtc2web-dev bundle dist --force       Overwrite an existing zip",
     ),
     (
@@ -587,10 +589,12 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n\
 \nBuild first, then bundle the build output into a ZIP. `bundle` auto-detects the\
 \noutput directory (Vite: `dist/`, Next: `out/`, Nuxt: `.output/public/`) and wraps\
-\nevery entry in a single root folder — the layout the smtc2web theme import requires:\
+\nevery entry in a single root folder — the layout the smtc2web theme import requires.\
+\nThe zip is named after the theme (no version), so re-importing a new release\
+\nreplaces the same theme folder in smtc2web:\
 \n\
 \n```bash\
-\nsmtc2web-dev bundle                         # writes {slug}-<version>.zip\
+\nsmtc2web-dev bundle                         # writes {slug}.zip\
 \nsmtc2web-dev bundle --dist dist -o build/   # explicit output dir, writes into build/\
 \n```\
 \n\
@@ -943,7 +947,7 @@ pub static ZH: &[(&str, &str)] = &[
     ),
     (
         "cli.bundle.output",
-        "输出的 zip 文件（省略时为主题名-版本.zip；以 .zip 结尾时视作文件，否则视作目录）",
+        "输出的 zip 文件（省略时为主题名.zip；以 .zip 结尾时视作文件，否则视作目录）",
     ),
     ("cli.bundle.force", "覆盖已存在的输出文件"),
     (
@@ -971,6 +975,8 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \nzip 结构: 所有条目都放在一个与 zip 同名的根文件夹下，\
 \n这是 smtc2web 导入主题要求的结构（<根文件夹>/theme.toml …）。\
+\n默认包名为 <主题名>.zip、不带版本号：smtc2web 用包名作安装目录名，\
+\n重新导入同名包即原地升级。\
 \n\
 \n在主题目录放一个 .smtc2web-bundle.toml 可以自定义:\
 \n  exclude = [\"*.ts\", \"src\"]   # 额外排除（glob）\
@@ -981,7 +987,7 @@ pub static ZH: &[(&str, &str)] = &[
 \n  smtc2web-dev bundle                    打包当前项目（自动探测 dist/）\
 \n  smtc2web-dev bundle dist               直接打包 dist 目录\
 \n  smtc2web-dev bundle --dist static      指定自定义的产物目录\
-\n  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>-<版本>.zip\
+\n  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>.zip\
 \n  smtc2web-dev bundle dist --force       覆盖已存在的 zip",
     ),
     (
@@ -1164,10 +1170,11 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n先构建，再把构建产物打包成 ZIP。`bundle` 会自动探测产物目录（Vite 是 `dist/`，\
 \nNext 是 `out/`，Nuxt 是 `.output/public/`），并把所有文件放进一个与包同名的\
-\n根文件夹——这正是 smtc2web 导入主题所要求的结构：\
+\n根文件夹——这正是 smtc2web 导入主题所要求的结构。包名只取主题名、不带版本号，\
+\n升级时重新导入同名 zip 即可原地替换 smtc2web 里的主题：\
 \n\
 \n```bash\
-\nsmtc2web-dev bundle                         # 输出 {slug}-<版本>.zip\
+\nsmtc2web-dev bundle                         # 输出 {slug}.zip\
 \nsmtc2web-dev bundle --dist dist -o build/   # 指定产物目录，输出到 build/\
 \n```\
 \n\

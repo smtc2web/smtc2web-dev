@@ -60,7 +60,7 @@ smtc2web-dev --dev
 
 # 4. 构建并打包成可上传的 zip
 pnpm build
-smtc2web-dev bundle       # 自动探测 dist/，输出 <主题名>-<版本>.zip
+smtc2web-dev bundle       # 自动探测 dist/，输出 <主题名>.zip
 ```
 
 浏览器打开 <http://127.0.0.1:3031> 即可看到页面随当前播放的媒体实时更新。
@@ -125,7 +125,7 @@ smtc2web-dev init --dev                             # 初始化后立即启动�
 
 ```bash
 pnpm build                # 先构建（Vite 输出 dist/，Next 用 out/，Nuxt 用 .output/public/）
-smtc2web-dev bundle       # 在项目根执行即可：自动探测构建产物目录，输出 <主题名>-<版本>.zip
+smtc2web-dev bundle       # 在项目根执行即可：自动探测构建产物目录，输出 <主题名>.zip
 ```
 
 Vite 等项目的 `theme.toml` 放在 `public/` 下、构建后才出现在产物根目录，
@@ -170,10 +170,11 @@ glob 规则与 `.gitignore` 接近：`*` 匹配任意层级中的任意字符、
 **zip 结构与 smtc2web 导入一致**：smtc2web 要求主题包"有且只有一个根文件夹"，
 且 `<根文件夹>/theme.toml` 必须存在并包含 `[smtc2web.theme]` 配置节，安装后的
 主题目录名取自 zip 文件名（去扩展名）。因此打包时所有条目统一放进一个与 zip
-同名的根文件夹，例如 `my-theme-1.0.0.zip`：
+同名的根文件夹；默认包名只取主题名、**不带版本号**，升级时重新导入同名包即可
+原地替换。例如 `my-theme.zip`：
 
 ```text
-my-theme-1.0.0/
+my-theme/
 ├── theme.toml
 ├── index.html
 └── assets/app.js
@@ -293,7 +294,7 @@ Arguments:
   [DIR]  主题目录（默认为当前目录）；目录根部没有 theme.toml 时自动探测构建产物目录（dist/ 等） [default: .]
 
 Options:
-  -o, --output <PATH>        输出的 zip 文件（省略时为主题名-版本.zip；以 .zip 结尾时视作文件，否则视作目录）
+  -o, --output <PATH>        输出的 zip 文件（省略时为主题名.zip；以 .zip 结尾时视作文件，否则视作目录）
       --force                覆盖已存在的输出文件
       --exclude <GLOB>       额外排除的 glob 模式（相对主题目录，可重复，例如 --exclude "*.map"）
       --no-default-excludes  不排除任何文件，保留点文件和常见开发产物
@@ -310,11 +311,13 @@ Options:
 
 zip 结构: 所有条目都放在一个与 zip 同名的根文件夹下，
 这是 smtc2web 导入主题要求的结构（<根文件夹>/theme.toml …）。
+默认包名为 <主题名>.zip、不带版本号：smtc2web 用包名作安装目录名，
+重新导入同名包即原地升级。
 
 示例:
   smtc2web-dev bundle                    打包当前项目（自动探测 dist/）
   smtc2web-dev bundle dist               直接打包 dist 目录
   smtc2web-dev bundle --dist static      指定自定义的产物目录
-  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>-<版本>.zip
+  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>.zip
   smtc2web-dev bundle dist --force       覆盖已存在的 zip
 ```

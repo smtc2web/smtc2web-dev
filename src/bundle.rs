@@ -5,7 +5,7 @@
 //!    显式 `--dist` / 配置 `dist` → 根部已有 `theme.toml` 的目录 → 自动探测
 //!    `dist/`、`build/`、`out/`、`.output/public/`；
 //! 2. 读取 `theme.toml` 校验这是一个 smtc2web 主题（必须含 `[smtc2web.theme]` 节），
-//!    取出名称/版本用于默认文件名；
+//!    主题名用于默认文件名（不带版本号，升级时导入同名包可原地替换）；
 //! 3. 递归收集来源目录下的文件，套用排除规则（内置默认 + 用户 glob + `--exclude`）；
 //! 4. 用 deflate 压缩写入 zip。smtc2web 导入 zip 时要求"有且只有一个根文件夹"，
 //!    且 `<根文件夹>/theme.toml` 必须存在，所以每个条目都统一加上与 zip 文件同名的
@@ -127,8 +127,10 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     }
     warn_if_bundling_sources(&source);
 
-    // 4. 输出路径：默认 <主题名>-<版本>.zip，放在当前目录。
-    let file_name = format!("{}.zip", safe_theme_folder(&format!("{name}-{version}")));
+    // 4. 输出路径：默认 <主题名>.zip，放在当前目录。
+    //    刻意不带版本号：smtc2web 用 zip 文件名作为安装后的主题目录名，
+    //    名字稳定才能在升级时原地替换；版本信息展示走 theme.toml 的 version。
+    let file_name = format!("{}.zip", safe_theme_folder(&name));
     let output = match opts.output {
         Some(path) if is_zip_file(path) => path.to_path_buf(),
         Some(path) => path.join(file_name),
@@ -677,22 +679,24 @@ mod tests {
     }
 
     #[test]
-    fn default_output_name_uses_theme_name_and_version() {
+    fn default_output_name_is_theme_name_only() {
         let dir = temp_dir("default-name");
         write(&dir, "theme.toml", "[smtc2web.theme]\nname = \"my/theme\"\nversion = \"0.2.0\"\n");
         write(&dir, "index.html", "<html></html>");
 
         let outcome = run(&dir, &BundleOptions::default()).unwrap();
-        // 名称里的 `/` 等非法字符被替换，文件落在当前目录；根文件夹与包名一致。
+        // 名称里的非法字符被替换；默认包名只含主题名、不带版本号，
+        // 这样升级时导入同名 zip 会原地替换 smtc2web 里的主题目录。
         assert_eq!(outcome.name, "my/theme");
+        assert_eq!(outcome.version, "0.2.0");
         assert_eq!(
             outcome.output,
-            std::env::current_dir().unwrap().join("my-theme-0.2.0.zip")
+            std::env::current_dir().unwrap().join("my-theme.zip")
         );
         assert!(outcome.output.is_file());
         assert_eq!(
             zip_entries(&outcome.output),
-            ["my-theme-0.2.0/index.html", "my-theme-0.2.0/theme.toml"]
+            ["my-theme/index.html", "my-theme/theme.toml"]
         );
         let _ = std::fs::remove_file(&outcome.output);
         let _ = std::fs::remove_dir_all(&dir);
