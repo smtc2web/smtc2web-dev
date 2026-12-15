@@ -6,9 +6,13 @@ name: Release
 # 两个发布步骤都是幂等的：某个版本已经存在于对应 registry 时自动跳过，
 # 因此发布中断后可以安全重跑。
 #
-# 前置条件：
-#   1. 仓库 Secrets 里配置 NPM_TOKEN（对 @smtc2web 作用域有发布权限的 automation token）；
-#   2. 仓库 Secrets 里配置 CARGO_REGISTRY_TOKEN（crates.io 的 API token）；
+# 发布采用两个 registry 的可信发布（Trusted Publishing / OIDC），
+# 不再在仓库 Secrets 里存放长期令牌：
+#   1. npm：在 npmjs.com 上为 @smtc2web/dev 及 4 个平台包配置可信发布者
+#      （GitHub owner/repo = smtc2web/smtc2web-dev，workflow = release.yml），
+#      发布步骤不开 NODE_AUTH_TOKEN，仅靠 id-token 权限 + --provenance；
+#   2. crates.io：在 crates.io 的 crate 设置里添加同样的可信发布者，
+#      通过 rust-lang/crates-io-auth-action 用 OIDC 换短期令牌；
 #   3. 发布前把 Cargo.toml / Cargo.lock 的版本与标签保持一致（标签触发时会校验）。
 on:
   push:
@@ -104,9 +108,8 @@ jobs:
         env:
           NPM_VERSION: ${{ steps.ver.outputs.version }}
         run: node scripts/npm-assemble.mjs
+      # 可信发布：不能带 NPM_TOKEN，否则 npm 会走令牌认证而忽略 OIDC 声明。
       - name: 发布到 npm（已存在则跳过）
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           version="${{ steps.ver.outputs.version }}"
@@ -161,6 +164,9 @@ jobs:
     name: publish (crates.io)
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # 用于 crates.io 可信发布（OIDC）
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -181,9 +187,13 @@ jobs:
             fi
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+      # 可信发布：用 GitHub OIDC 令牌换取 crates.io 短期令牌，job 结束自动吊销。
+      - name: Authenticate to crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
       - name: 发布到 crates.io（已存在则跳过）
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           set -euo pipefail
           version="${{ steps.ver.outputs.version }}"
