@@ -110,16 +110,43 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.ver.outputs.version }}"
+          # npm 发布后元数据先于 tarball 就绪：只判断 `npm view` 会把
+          # “元数据已存在但包还下载不了”误判成已发布，重跑也无法修复。
+          # 因此每个包发布后都要等 tarball 可下载，判重时同样校验。
+          verify_tarball() {
+            local pkg="$1"
+            # npm 的 tarball 路径是固定的；不依赖刚发布后可能过期的 packument 缓存。
+            local name="${pkg##*/}"
+            local url="https://registry.npmjs.org/${pkg}/-/${name}-${version}.tgz"
+            local i
+            for i in $(seq 1 30); do
+              if curl -fsSI "${url}" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 10
+            done
+            return 1
+          }
+
           publish() {
             local dir="$1" pkg="$2"
             if npm view "${pkg}@${version}" version >/dev/null 2>&1; then
-              echo "${pkg}@${version} 已存在，跳过"
-              return
+              if verify_tarball "${pkg}"; then
+                echo "${pkg}@${version} 已存在且可下载，跳过"
+                return
+              fi
+              echo "::error::${pkg}@${version} 元数据存在但 tarball 不可下载，无法安全重发，请改用新版本号"
+              exit 1
             fi
             echo "::group::publish ${pkg}@${version}"
             # 在包目录内发布：避免 npm 把相对路径误判成 owner/repo 的 GitHub 简写。
             ( cd "${dir}" && npm publish --access public --provenance )
             echo "::endgroup::"
+            if ! verify_tarball "${pkg}"; then
+              echo "::error::${pkg}@${version} 发布后 tarball 长时间不可下载（npm 侧处理延迟），请检查 registry 状态"
+              exit 1
+            fi
+            echo "${pkg}@${version} 已发布且可下载"
           }
           # 先发布平台包，再发布主包，保证主包安装时依赖已就绪。
           publish "npm-dist/pkg-linux-x64" "@smtc2web/dev-linux-x64"
