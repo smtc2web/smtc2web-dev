@@ -1,5 +1,6 @@
 use crate::Shared;
 use crate::proxy;
+use crate::tf;
 use futures_util::StreamExt;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
@@ -137,7 +138,7 @@ async fn handle_request(
             Err(e) => respond(
                 StatusCode::BAD_GATEWAY,
                 "text/plain; charset=utf-8",
-                format!("上游 dev server 不可用 (localhost:{}): {}", port, e),
+                tf!("server.upstream_unavailable", "port" => port, "e" => e),
             ),
         });
     }
@@ -235,13 +236,13 @@ pub fn start_file_watcher(
     ) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("警告: 文件监控初始化失败: {}", e);
+            eprintln!("{}", tf!("server.watcher_init_failed", "e" => e));
             return None;
         }
     };
 
     if let Err(e) = watcher.watch(&theme_dir, RecursiveMode::Recursive) {
-        eprintln!("警告: 文件监控启动失败: {}", e);
+        eprintln!("{}", tf!("server.watcher_start_failed", "e" => e));
         return None;
     }
 

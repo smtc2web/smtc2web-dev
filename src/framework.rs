@@ -1,4 +1,4 @@
-use crate::{log_error, log_info, log_warn};
+use crate::{i18n::tr, log_error, log_info, log_warn, tf};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -152,7 +152,7 @@ pub fn resolve(dir: &Path, forced: &str) -> Option<Launch> {
         return Some(Launch::Tool(fw));
     }
 
-    eprintln!("警告: 未知框架 '{}', 使用静态模式", forced);
+    eprintln!("{}", tf!("framework.unknown", "fw" => forced));
     None
 }
 
@@ -271,12 +271,12 @@ fn spawn(
 
     match cmd.spawn() {
         Ok(child) => {
-            eprintln!("启动: {} {}", program, args.join(" "));
+            eprintln!("{}", tf!("framework.starting", "program" => program, "args" => args.join(" ")));
             Some(child)
         }
         Err(e) => {
-            eprintln!("错误: 启动 {} 失败: {}", program, e);
-            log_error!("启动 {} 失败: {}", program, e);
+            eprintln!("{}", tf!("framework.spawn_failed", "program" => program, "e" => e));
+            log_error!("{}", tf!("framework.spawn_failed_log", "program" => program, "e" => e));
             None
         }
     }
@@ -311,20 +311,21 @@ fn parse_port(line: &str) -> Option<u16> {
 pub async fn wait_ready(dev: &mut DevServer) {
     for _ in 0..30 {
         if let Ok(Some(status)) = dev.child.try_wait() {
-            eprintln!("警告: 框架 dev server 已退出 (exit: {:?})", status.code());
-            log_warn!("框架 dev server 已退出 (exit: {:?})", status.code());
+            let code = format!("{:?}", status.code());
+            eprintln!("{}", tf!("framework.exited", "code" => code));
+            log_warn!("{}", tf!("framework.exited_log", "code" => code));
             return;
         }
         let port = dev.port.load(Ordering::Relaxed);
         // 用 localhost 解析：Vite 等框架默认可能只监听 ::1
         if TcpStream::connect(("localhost", port)).await.is_ok() {
             let url = format!("http://localhost:{}", port);
-            println!("框架 dev server 就绪: {}", url);
-            log_info!("框架 dev server 就绪: {}", url);
+            println!("{}", tf!("framework.ready", "url" => url));
+            log_info!("{}", tf!("framework.ready", "url" => url));
             return;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    eprintln!("警告: 框架 dev server 启动超时");
-    log_warn!("框架 dev server 启动超时");
+    eprintln!("{}", tr("framework.timeout"));
+    log_warn!("{}", tr("framework.timeout_log"));
 }

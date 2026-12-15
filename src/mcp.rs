@@ -10,7 +10,7 @@
 //! - get_theme_info   读取 theme.toml 的名称/版本/作者
 //! - get_now_playing  获取当前播放的媒体信息
 
-use crate::{bundle, init};
+use crate::{bundle, i18n::tr, init, tf};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -22,8 +22,7 @@ const SERVER_NAME: &str = "smtc2web-dev";
 /// `mcp` 子命令参数。
 #[derive(clap::Args)]
 pub struct McpArgs {
-    /// 媒体进程过滤规则（默认读取 smtc2web 的 config.toml，再退回 "*"）
-    #[arg(long)]
+    #[arg(long, help = tr("cli.mcp.process_filter"))]
     pub process_filter: Option<String>,
 }
 
@@ -40,7 +39,7 @@ pub fn run(args: McpArgs) {
         move || crate::media_worker(state, filter)
     });
 
-    eprintln!("{SERVER_NAME} MCP 服务已启动（stdio），等待客户端连接...");
+    eprintln!("{}", tf!("mcp.started", "name" => SERVER_NAME));
 
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
@@ -78,7 +77,7 @@ pub fn run(args: McpArgs) {
         }
     }
 
-    eprintln!("{SERVER_NAME} MCP 服务已退出");
+    eprintln!("{}", tf!("mcp.stopped", "name" => SERVER_NAME));
 }
 
 /// 处理单条 JSON-RPC 消息；通知返回 None（不回复）。
@@ -141,7 +140,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_templates",
-            "description": "列出 init 支持的前端框架模板。",
+            "description": tr("mcp.tool.list_templates"),
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -150,58 +149,58 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "init_theme",
-            "description": "用指定框架初始化一个 smtc2web 主题项目。",
+            "description": tr("mcp.tool.init_theme"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "template": {
                         "type": "string",
                         "enum": ["vue", "react", "svelte", "next", "astro", "nuxt"],
-                        "description": "框架模板，默认 vue"
+                        "description": tr("mcp.arg.template")
                     },
-                    "dir": { "type": "string", "description": "项目目录，默认当前目录" },
-                    "name": { "type": "string", "description": "写入 theme.toml 的主题名，默认取项目目录名" },
-                    "author": { "type": "string", "description": "主题作者" },
-                    "no_scaffold": { "type": "boolean", "description": "不执行框架脚手架，只生成主题文件" },
-                    "in_place": { "type": "boolean", "description": "直接在目标目录执行脚手架" },
-                    "overwrite": { "type": "boolean", "description": "覆盖已存在的示例文件（覆盖前会备份）" }
+                    "dir": { "type": "string", "description": tr("mcp.arg.dir") },
+                    "name": { "type": "string", "description": tr("mcp.arg.name") },
+                    "author": { "type": "string", "description": tr("mcp.arg.author") },
+                    "no_scaffold": { "type": "boolean", "description": tr("mcp.arg.no_scaffold") },
+                    "in_place": { "type": "boolean", "description": tr("mcp.arg.in_place") },
+                    "overwrite": { "type": "boolean", "description": tr("mcp.arg.overwrite") }
                 },
                 "additionalProperties": false
             }
         },
         {
             "name": "bundle_theme",
-            "description": "把构建好的主题目录打包成可上传的 zip 主题文件。",
+            "description": tr("mcp.tool.bundle_theme"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "dir": { "type": "string", "description": "主题目录（需包含 theme.toml，通常是 dist/ 等构建产物目录），默认当前目录" },
-                    "output": { "type": "string", "description": "输出路径；以 .zip 结尾视为文件，否则视为目录" },
-                    "force": { "type": "boolean", "description": "覆盖已存在的 zip" },
+                    "dir": { "type": "string", "description": tr("mcp.arg.bundle_dir") },
+                    "output": { "type": "string", "description": tr("mcp.arg.output") },
+                    "force": { "type": "boolean", "description": tr("mcp.arg.force") },
                     "exclude": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "额外排除的 glob 模式（可重复）"
+                        "description": tr("mcp.arg.exclude")
                     },
-                    "no_default_excludes": { "type": "boolean", "description": "关闭默认排除，保留点文件和开发产物" }
+                    "no_default_excludes": { "type": "boolean", "description": tr("mcp.arg.no_default_excludes") }
                 },
                 "additionalProperties": false
             }
         },
         {
             "name": "get_theme_info",
-            "description": "读取主题目录下 theme.toml 的名称、版本与作者。",
+            "description": tr("mcp.tool.get_theme_info"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "dir": { "type": "string", "description": "主题目录，默认当前目录" }
+                    "dir": { "type": "string", "description": tr("mcp.arg.theme_dir") }
                 },
                 "additionalProperties": false
             }
         },
         {
             "name": "get_now_playing",
-            "description": "获取当前正在播放的媒体信息（与预览服务器 /api/now 一致，不含封面图数据）。",
+            "description": tr("mcp.tool.get_now_playing"),
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -212,9 +211,9 @@ fn tool_definitions() -> Value {
 }
 
 fn list_templates() -> String {
-    let mut lines = vec!["可用模板：".to_string()];
+    let mut lines = vec![tr("mcp.available_templates").to_string()];
     for template in init::TEMPLATES {
-        lines.push(format!("- {}：{}", template.id, template.doc));
+        lines.push(format!("- {}：{}", template.id, template.doc()));
     }
     lines.join("\n")
 }
@@ -222,7 +221,7 @@ fn list_templates() -> String {
 fn init_tool(args: &Value) -> Value {
     let template_id = args.get("template").and_then(Value::as_str).unwrap_or("vue");
     let Some(template) = init::Template::by_id(template_id) else {
-        return error_result(format!("未知的框架模板 '{template_id}'"));
+        return error_result(tf!("mcp.unknown_template", "template" => template_id));
     };
 
     let dir = PathBuf::from(args.get("dir").and_then(Value::as_str).unwrap_or("."));
@@ -249,22 +248,23 @@ fn init_tool(args: &Value) -> Value {
         },
     ) {
         Ok(outcome) => {
-            let mut text = format!(
-                "主题初始化完成\n目录: {}\n框架: {}\n脚手架: {}\n写入文件: {} 个",
-                outcome.dir.display(),
-                outcome.template.id,
-                if outcome.scaffolded {
-                    "已生成"
-                } else {
-                    "未执行（仅补全主题文件）"
-                },
-                outcome.written.len()
+            let scaffold = if outcome.scaffolded {
+                tr("init.scaffold_generated")
+            } else {
+                tr("init.scaffold_skipped")
+            };
+            let mut text = tf!(
+                "mcp.init_done",
+                "dir" => outcome.dir.display(),
+                "framework" => outcome.template.id,
+                "scaffold" => scaffold,
+                "n" => outcome.written.len()
             );
             if !outcome.overwritten.is_empty() {
-                text.push_str(&format!("\n覆盖文件: {} 个", outcome.overwritten.len()));
+                text.push_str(&tf!("mcp.overwritten", "n" => outcome.overwritten.len()));
             }
             if let Some(backup) = &outcome.backup_dir {
-                text.push_str(&format!("\n备份目录: {}", backup.display()));
+                text.push_str(&tf!("mcp.backup", "path" => backup.display()));
             }
             text_result(text)
         }
@@ -298,13 +298,13 @@ fn bundle_tool(args: &Value) -> Value {
             no_default_excludes: flag(args, "no_default_excludes"),
         },
     ) {
-        Ok(outcome) => text_result(format!(
-            "主题打包完成\n主题: {} v{}\n输出: {}\n文件数: {}\n大小: {} 字节",
-            outcome.name,
-            outcome.version,
-            outcome.output.display(),
-            outcome.files,
-            outcome.bytes
+        Ok(outcome) => text_result(tf!(
+            "mcp.bundle_done",
+            "name" => outcome.name,
+            "version" => outcome.version,
+            "path" => outcome.output.display(),
+            "n" => outcome.files,
+            "size" => outcome.bytes
         )),
         Err(e) => error_result(e),
     }
@@ -317,9 +317,9 @@ fn theme_info_tool(args: &Value) -> Value {
             let value = json!({ "name": name, "version": version, "author": author });
             text_result(serde_json::to_string_pretty(&value).unwrap_or_default())
         }
-        None => error_result(format!(
-            "未找到或无法解析 theme.toml: {}",
-            dir.join("theme.toml").display()
+        None => error_result(tf!(
+            "mcp.no_manifest",
+            "path" => dir.join("theme.toml").display()
         )),
     }
 }

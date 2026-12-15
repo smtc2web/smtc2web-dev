@@ -10,7 +10,7 @@
 //! 用户已有的文件默认不会被改动，除非显式 `--overwrite`（覆盖前先备份）。
 //! 所有模板文件都在编译期嵌入二进制，因此安装后的单个可执行文件也能离线生成主题。
 
-use crate::{log_info, log_warn};
+use crate::{i18n::tr, log_info, log_warn, tf};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -38,8 +38,8 @@ pub struct Template {
     pub id: &'static str,
     /// 官方脚手架命令（不含 npx 前缀）。
     command: &'static [&'static str],
-    /// 示例代码入口的说明，会写进 README。
-    pub doc: &'static str,
+    /// 示例代码入口说明的翻译键（`init.doc.*`），会写进 README。
+    doc_key: &'static str,
     pub files: &'static [TemplateFile],
 }
 
@@ -113,7 +113,7 @@ pub const TEMPLATES: &[Template] = &[
             "--no-interactive",
             "--no-immediate",
         ],
-        doc: "入口是 `src/App.vue`，读取播放数据的代码在 `src/lib/smtc2web.ts`。",
+        doc_key: "init.doc.vue",
         files: template_files!(
             vue "src/lib/smtc2web.ts" "src/style.css";
             "index.html" => [
@@ -135,7 +135,7 @@ pub const TEMPLATES: &[Template] = &[
             "--no-interactive",
             "--no-immediate",
         ],
-        doc: "入口是 `src/App.tsx`，读取播放数据的代码在 `src/lib/smtc2web.ts`。",
+        doc_key: "init.doc.react",
         files: template_files!(
             react "src/lib/smtc2web.ts" "src/style.css";
             "src/main.tsx" => ["src/index.css", "src/assets", "public/vite.svg"],
@@ -154,7 +154,7 @@ pub const TEMPLATES: &[Template] = &[
             "--no-interactive",
             "--no-immediate",
         ],
-        doc: "入口是 `src/App.svelte`，读取播放数据的代码在 `src/lib/smtc2web.ts`。",
+        doc_key: "init.doc.svelte",
         files: template_files!(
             svelte "src/lib/smtc2web.ts" "src/style.css";
             "src/main.ts" => ["src/app.css", "src/lib/Counter.svelte", "src/assets", "public/vite.svg"],
@@ -183,7 +183,7 @@ pub const TEMPLATES: &[Template] = &[
             "--no-agent-feedback",
             "--yes",
         ],
-        doc: "页面是 `app/page.tsx`（客户端组件），读取播放数据的代码在 `src/lib/smtc2web.ts`（通过 `@/src/lib/smtc2web` 导入）。",
+        doc_key: "init.doc.next",
         files: template_files!(
             next "src/lib/smtc2web.ts" "src/style.css";
             "app/page.tsx" => [
@@ -212,7 +212,7 @@ pub const TEMPLATES: &[Template] = &[
             "--no-ai",
             "--skip-houston",
         ],
-        doc: "页面是 `src/pages/index.astro`，读取播放数据的代码在 `src/lib/smtc2web.ts`。",
+        doc_key: "init.doc.astro",
         files: template_files!(
             astro "src/lib/smtc2web.ts" "src/style.css";
             "src/pages/index.astro" => ["src/pages/index.module.css"],
@@ -231,7 +231,7 @@ pub const TEMPLATES: &[Template] = &[
             "--no-modules",
             "--no-install",
         ],
-        doc: "页面是 `app/app.vue`，读取播放数据的代码在 `app/lib/smtc2web.ts`。",
+        doc_key: "init.doc.nuxt",
         files: template_files!(
             nuxt "app/lib/smtc2web.ts" "app/style.css";
             "app/app.vue"
@@ -242,6 +242,11 @@ pub const TEMPLATES: &[Template] = &[
 impl Template {
     pub fn by_id(id: &str) -> Option<&'static Template> {
         TEMPLATES.iter().find(|t| t.id == id)
+    }
+
+    /// Localized description of the example entry point.
+    pub fn doc(&self) -> &'static str {
+        tr(self.doc_key)
     }
 
     /// 完整的脚手架命令（不含可执行文件），例如
@@ -293,7 +298,8 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
     let template = opts.template;
     let dir = absolute(dir)?;
     let overwrite = opts.overwrite;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建目录 {}: {}", dir.display(), e))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| tf!("init.create_dir_failed", "path" => dir.display(), "e" => e))?;
 
     let var = |value: Option<&str>, fallback: &str| {
         value
@@ -323,7 +329,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
 
     let mut before_scaffold: Option<std::collections::HashSet<PathBuf>> = None;
     let scaffolded = if existing {
-        eprintln!("提示: 目录中已有 public/theme.toml，跳过脚手架，只补全主题文件");
+        eprintln!("{}", tr("init.existing_theme"));
         false
     } else if opts.no_scaffold {
         false
@@ -338,13 +344,13 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
             // 脚手架可能以 0 退出却什么也没做（例如 create-vite 在非空目录里取消）。
             Ok(()) if before != file_snapshot(target) => true,
             Ok(()) => {
-                eprintln!("警告: 脚手架没有生成任何文件（目录可能非空），继续生成 smtc2web 主题文件");
-                eprintln!("      提示: 在已有项目中使用 --in-place，或换一个空目录");
+                eprintln!("{}", tr("init.scaffold_no_files"));
+                eprintln!("{}", tr("init.scaffold_hint"));
                 false
             }
             Err(e) => {
-                eprintln!("警告: 脚手架执行失败: {}", e);
-                eprintln!("      继续生成 smtc2web 主题文件；可稍后手动运行脚手架命令再重新 init");
+                eprintln!("{}", tf!("init.scaffold_failed", "e" => e));
+                eprintln!("{}", tr("init.scaffold_continue"));
                 false
             }
         }
@@ -354,7 +360,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
     let had_existing_project = if let Some(guard) = &tmp_guard {
         let merged = merge_into(&guard.path, &dir);
         if let Err(e) = merged {
-            log_warn!("合并脚手架产物失败: {}", e);
+            log_warn!("{}", tf!("init.merge_failed", "e" => e));
         }
         true
     } else {
@@ -396,7 +402,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         let dest = dir.join(file.path);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| format!("无法创建目录 {}: {}", parent.display(), e))?;
+                .map_err(|e| tf!("init.create_dir_failed", "path" => parent.display(), "e" => e))?;
         }
 
         // 已存在的处理规则：
@@ -407,7 +413,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         let explicit = overwrite.contains(&file.path);
         let from_scaffold = scaffolded_files.contains(&dest);
         if dest.exists() && !explicit && !from_scaffold {
-            log_info!("跳过已存在的文件: {}", file.path);
+            log_info!("{}", tf!("init.skip_existing", "path" => file.path));
             continue;
         }
 
@@ -418,7 +424,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             std::fs::copy(&dest, &backup_path)
-                .map_err(|e| format!("备份 {} 失败: {}", file.path, e))?;
+                .map_err(|e| tf!("init.backup_failed", "path" => file.path, "e" => e))?;
             overwritten.push(file.path);
         }
 
@@ -427,9 +433,9 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
             FileKind::Render(src) => render(src, &vars),
         };
         std::fs::write(&dest, content)
-            .map_err(|e| format!("写入 {} 失败: {}", dest.display(), e))?;
+            .map_err(|e| tf!("init.write_failed", "path" => dest.display(), "e" => e))?;
         written.push(file.path);
-        log_info!("写入 {}", file.path);
+        log_info!("{}", tf!("init.writing", "path" => file.path));
     }
 
     // 3. 删除被替代的脚手架示例文件（只在脚手架生成了它们时删除）。
@@ -446,7 +452,7 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "smtc2web-theme".to_string());
     if let Err(e) = patch_package_json(&dir, existing, &fallback_name) {
-        log_warn!("调整 package.json 失败: {}", e);
+        log_warn!("{}", tf!("init.patch_package_failed", "e" => e));
     }
 
     // 5. 写入 .gitignore，忽略依赖、构建产物和源码地图（脚手架生成的会合并进去）。
@@ -460,13 +466,13 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::copy(&gitignore, &backup_path)
-            .map_err(|e| format!("备份 .gitignore 失败: {}", e))?;
+            .map_err(|e| tf!("init.backup_gitignore_failed", "e" => e))?;
         overwritten.push(".gitignore");
     }
     match merge_gitignore(&gitignore, replace_gitignore) {
         Ok(true) => written_gitignore = true,
         Ok(false) => {}
-        Err(e) => log_warn!("更新 .gitignore 失败: {}", e),
+        Err(e) => log_warn!("{}", tf!("init.update_gitignore_failed", "e" => e)),
     }
 
     // 6. 生成 README（已有项目且已有 README 时保留用户的）。
@@ -505,16 +511,20 @@ fn scaffold(template: &'static Template, dir: &Path, extra: &[String]) -> Result
     let mut args = template.npx_args();
     args.extend(extra.iter().cloned());
     eprintln!(
-        "运行脚手架: {} {}",
-        program,
-        args.iter()
-            .map(|a| if a.contains(' ') {
-                format!("\"{}\"", a)
-            } else {
-                a.clone()
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+        "{}",
+        tf!(
+            "init.running_scaffold",
+            "program" => program,
+            "args" => args
+                .iter()
+                .map(|a| if a.contains(' ') {
+                    format!("\"{}\"", a)
+                } else {
+                    a.clone()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
     );
 
     let mut cmd = std::process::Command::new(program);
@@ -535,7 +545,7 @@ fn scaffold(template: &'static Template, dir: &Path, extra: &[String]) -> Result
 
     let status = cmd
         .status()
-        .map_err(|e| format!("无法执行 {}: {}", program, e))?;
+        .map_err(|e| tf!("init.exec_failed", "program" => program, "e" => e))?;
 
     if status.success() {
         return Ok(());
@@ -543,8 +553,8 @@ fn scaffold(template: &'static Template, dir: &Path, extra: &[String]) -> Result
     let code = status
         .code()
         .map(|c| c.to_string())
-        .unwrap_or_else(|| "未知".to_string());
-    Err(format!("{} 退出码 {}", program, code))
+        .unwrap_or_else(|| tr("init.unknown_exit").to_string());
+    Err(tf!("init.exit_code", "program" => program, "code" => code))
 }
 
 fn user_cache_dir() -> Option<PathBuf> {
@@ -587,7 +597,7 @@ fn remove_path(path: &Path) {
         std::fs::remove_file(path)
     };
     if let Err(e) = result {
-        log_warn!("删除 {} 失败: {}", path.display(), e);
+        log_warn!("{}", tf!("init.remove_failed", "path" => path.display(), "e" => e));
     }
 }
 
@@ -625,10 +635,10 @@ fn merge_into(from: &Path, to: &Path) -> Result<(), String> {
 
         if meta.is_dir() {
             std::fs::create_dir_all(&dest)
-                .map_err(|e| format!("创建目录 {} 失败: {}", dest.display(), e))?;
+                .map_err(|e| tf!("init.mkdir_failed", "path" => dest.display(), "e" => e))?;
             merge_into(&src, &dest)?;
         } else if let Err(e) = std::fs::copy(&src, &dest) {
-            log_warn!("复制 {} 失败: {}", src.display(), e);
+            log_warn!("{}", tf!("init.copy_failed", "path" => src.display(), "e" => e));
         }
     }
     Ok(())
@@ -694,7 +704,7 @@ fn patch_package_json(
 
     let mut out = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
     out.push('\n');
-    std::fs::write(&path, out).map_err(|e| format!("写入 package.json 失败: {}", e))
+    std::fs::write(&path, out).map_err(|e| tf!("init.write_package_failed", "e" => e))
 }
 
 fn normalize_package_name(name: &str) -> String {
@@ -736,7 +746,7 @@ fn merge_gitignore(path: &Path, replace: bool) -> Result<bool, String> {
         let existing = match std::fs::read_to_string(path) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(format!("读取 {} 失败: {}", path.display(), e)),
+            Err(e) => return Err(tf!("init.read_failed", "path" => path.display(), "e" => e)),
         };
         let mut out = existing.clone();
         let mut appended = Vec::new();
@@ -762,14 +772,14 @@ fn merge_gitignore(path: &Path, replace: bool) -> Result<bool, String> {
             }
             out.push('\n');
         }
-        out.push_str("# smtc2web 主题\n");
+        out.push_str(tr("init.gitignore_header"));
         for rule in appended {
             out.push_str(rule);
             out.push('\n');
         }
         out
     };
-    std::fs::write(path, content).map_err(|e| format!("写入 {} 失败: {}", path.display(), e))?;
+    std::fs::write(path, content).map_err(|e| tf!("init.write_failed", "path" => path.display(), "e" => e))?;
     Ok(true)
 }
 
@@ -807,7 +817,7 @@ fn render_manifest(vars: &[(&str, &str)]) -> String {
     }
 
     // description 默认由主题名推导，同样经 toml_edit 转义。
-    let description = format!("{} - smtc2web 主题", lookup(vars, "name"));
+    let description = tf!("init.description", "name" => lookup(vars, "name"));
     out = out.replace(
         "__SMTC2WEB_DESCRIPTION__",
         &toml_edit::Formatted::new(description).to_string(),
@@ -839,7 +849,7 @@ pub fn validate_theme_name(name: &str) -> Result<(), String> {
         || name.contains(['/', '\\', ':', '\0'])
         || name.chars().any(|c| c.is_control());
     if invalid || is_windows_reserved_name(name) {
-        return Err(format!("非法的主题名称: '{}'", name));
+        return Err(tf!("init.invalid_name", "name" => name));
     }
     Ok(())
 }
@@ -863,7 +873,7 @@ fn absolute(dir: &Path) -> Result<PathBuf, String> {
     if dir.is_absolute() {
         return Ok(clean(dir));
     }
-    let cwd = std::env::current_dir().map_err(|e| format!("无法获取当前目录: {}", e))?;
+    let cwd = std::env::current_dir().map_err(|e| tf!("init.cwd_failed", "e" => e))?;
     Ok(clean(&cwd.join(dir)))
 }
 
@@ -910,7 +920,7 @@ impl TempDir {
             Ok(()) => Ok(Some(Self { path })),
             // 目录里没有写权限也不致命：退回到直接在主题目录里生成。
             Err(e) => {
-                log_warn!("无法创建临时目录，直接在当前目录生成: {}", e);
+                log_warn!("{}", tf!("init.temp_failed", "e" => e));
                 Ok(None)
             }
         }
@@ -947,59 +957,13 @@ fn render_theme_readme(template: &'static Template, vars: &[(&str, &str)]) -> St
     let slug = slug.trim_matches(['.', ' ', '-']);
     let slug = if slug.is_empty() { "theme" } else { slug };
 
-    format!(
-        r#"# {name}
-
-一个 smtc2web 主题项目。
-
-## 开发
-
-```bash
-# 1. 安装依赖
-{install}
-
-# 2. 启动预览：smtc2web-dev 会同时启动框架 dev server 并反向代理 /api/now
-smtc2web-dev --dev
-
-# 3. 打开 http://127.0.0.1:3031 ，页面会显示当前正在播放的媒体
-```
-
-`--no-open` 可以禁止自动打开浏览器。
-
-## 构建
-
-```bash
-{run} build
-```
-
-## 结构
-
-- `public/theme.toml`：主题清单，构建时复制到产物根目录，smtc2web 通过它识别主题（必须有 `[smtc2web.theme]` 配置节）。
-- {doc}
-- 主题通过 `GET /api/now` 获取正在播放的信息；正式使用时页面由 smtc2web 提供，
-  所以 `fetch` 一律使用相对路径。
-
-## 发布
-
-先把构建产物（Vite 是 `dist/`，Next 是 `out/`，Nuxt 是 `.output/public/`）
-打包成 ZIP：
-
-```bash
-smtc2web-dev bundle dist              # 输出 {slug}-<版本>.zip
-smtc2web-dev bundle dist -o build/    # 输出到 build/ 目录
-```
-
-打包时会自动排除 `node_modules/`、source map、锁文件等开发期文件；
-需要自定义时可在主题根目录放一个 `.smtc2web-bundle.toml`。
-
-上传 ZIP 到 smtc2web 的主题页，或者推送到 Git 仓库后用主题页的
-「从 Git 安装」功能安装。
-"#,
-        name = get("name"),
-        slug = slug,
-        install = pm_install,
-        run = pm_run,
-        doc = template.doc,
+    tf!(
+        "readme.body",
+        "name" => get("name"),
+        "slug" => slug,
+        "install" => pm_install,
+        "run" => pm_run,
+        "doc" => template.doc(),
     )
 }
 

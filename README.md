@@ -7,6 +7,23 @@
 - **`mcp`**：以 MCP（Model Context Protocol）服务端模式运行，供 AI 客户端调用；
 - **预览服务器**（默认命令）：把主题目录跑起来，并实时注入正在播放的媒体信息。
 
+## 语言 / Language
+
+命令行界面支持中文与英文；**英文是规范语言，也是无法识别语言时的默认语言**。
+生效顺序：`--lang` / `-L` > `SMTC2WEB_LANG` > `LC_ALL` / `LC_MESSAGES` / `LANG` / `LANGUAGE`。
+`zh*` 区域自动使用中文，其他区域（含 `C` / `POSIX`）使用英文。
+
+```bash
+smtc2web-dev --lang en --help              # 英文帮助
+smtc2web-dev init --lang zh --help         # 中文帮助（子命令后也可指定）
+SMTC2WEB_LANG=en smtc2web-dev init         # 用环境变量指定
+smtc2web-dev -L zh bundle dist             # 中文打包输出
+```
+
+语言参数在 clap 解析前处理，因此不会出现在 `--help` 的 Options 列表里；
+帮助文本末尾会提示可用的切换方式。切换语言会影响帮助、日志、运行结果以及
+`init` 生成的 README / theme.toml 描述；模板源码中的示例代码文字保持不变。
+
 ## 安装
 
 通过 npm（自动选用当前平台的预编译二进制，支持 Linux x64/arm64、Windows x64/arm64）：
@@ -190,6 +207,9 @@ smtc2web-dev mcp
 - `--process-filter` 可指定媒体进程过滤规则，默认读取 smtc2web 的 `config.toml`。
 
 ## 帮助
+
+以下为 zh 区域（当前环境 `LANG=zh_CN.UTF-8`）下的输出；用 `--lang en` 或
+`SMTC2WEB_LANG=en` 即可得到对应的英文帮助与提示。
 
 ```log
 smtc2web 主题命令行工具：预览服务器、项目初始化与打包

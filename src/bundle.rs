@@ -6,7 +6,7 @@
 //! 3. 用 deflate 压缩写入 zip，每个条目都带 `theme.toml`，所以 zip 本身就是一个独立主题；
 //! 4. 如果目录里已有 `dist/` 等构建产物，会提示可能打包了源码而不是构建结果。
 
-use crate::{log_info, log_warn};
+use crate::{i18n::tr, log_info, log_warn, tf};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 
@@ -71,13 +71,10 @@ struct BundleConfig {
 
 pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String> {
     let dir = std::fs::canonicalize(dir)
-        .map_err(|e| format!("无效的主题目录 '{}': {}", dir.display(), e))?;
+        .map_err(|e| tf!("bundle.invalid_dir", "path" => dir.display(), "e" => e))?;
     let manifest = dir.join("theme.toml");
     if !manifest.is_file() {
-        return Err(format!(
-            "未找到 theme.toml: {}\n      提示: bundle 需要打包构建产物目录（例如 dist/）",
-            manifest.display()
-        ));
+        return Err(tf!("bundle.no_manifest", "path" => manifest.display()));
     }
     let (name, version) = read_theme(&manifest)?;
 
@@ -100,10 +97,10 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     files.sort();
 
     if files.is_empty() {
-        return Err("主题目录里没有可打包的文件（是否被排除规则全部过滤了？）".to_string());
+        return Err(tr("bundle.no_files").to_string());
     }
     if !files.iter().any(|f| f == "theme.toml") {
-        return Err("theme.toml 被排除规则过滤了，zip 里必须包含它".to_string());
+        return Err(tr("bundle.manifest_excluded").to_string());
     }
     warn_if_bundling_sources(&dir);
 
@@ -116,14 +113,11 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     };
     let output = absolute(&output)?;
     if output.exists() && !opts.force {
-        return Err(format!(
-            "输出文件已存在: {}\n      提示: 加 --force 覆盖，或用 -o 指定其他位置",
-            output.display()
-        ));
+        return Err(tf!("bundle.output_exists", "path" => output.display()));
     }
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("无法创建目录 {}: {}", parent.display(), e))?;
+            .map_err(|e| tf!("bundle.create_dir_failed", "path" => parent.display(), "e" => e))?;
     }
     // 输出到主题目录内部时，不要把自己（以及上次残留的临时文件）打进包里。
     let output_rel = output
@@ -135,7 +129,7 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     // 4. 写入 zip：先写临时文件，成功后再改名，避免失败时留下半个包。
     let tmp = output.with_extension("zip.part");
     let file = std::fs::File::create(&tmp)
-        .map_err(|e| format!("无法创建 {}: {}", tmp.display(), e))?;
+        .map_err(|e| tf!("bundle.create_failed", "path" => tmp.display(), "e" => e))?;
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
@@ -145,16 +139,16 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
                 continue;
             }
             zip.start_file(rel, options)
-                .map_err(|e| format!("写入 {} 失败: {}", rel, e))?;
+                .map_err(|e| tf!("bundle.write_failed", "path" => rel, "e" => e))?;
             if let Err(e) = std::fs::File::open(dir.join(rel))
                 .and_then(|mut f| std::io::copy(&mut f, &mut zip))
             {
-                return Err(format!("读取 {} 失败: {}", dir.join(rel).display(), e));
+                return Err(tf!("bundle.read_failed", "path" => dir.join(rel).display(), "e" => e));
             }
-            log_info!("打包 {}", rel);
+            log_info!("{}", tf!("bundle.bundling", "path" => rel));
         }
         zip.finish()
-            .map_err(|e| format!("完成 zip 失败: {}", e))?;
+            .map_err(|e| tf!("bundle.zip_finish_failed", "e" => e))?;
         Ok(())
     })();
 
@@ -165,10 +159,10 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
     // Windows 上目标存在时 rename 会失败，--force 时先删掉。
     if output.exists() {
         std::fs::remove_file(&output)
-            .map_err(|e| format!("无法覆盖 {}: {}", output.display(), e))?;
+            .map_err(|e| tf!("bundle.overwrite_failed", "path" => output.display(), "e" => e))?;
     }
     std::fs::rename(&tmp, &output)
-        .map_err(|e| format!("无法写入 {}: {}", output.display(), e))?;
+        .map_err(|e| tf!("bundle.write_output_failed", "path" => output.display(), "e" => e))?;
 
     let bytes = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
     Ok(BundleOutcome {
@@ -183,9 +177,9 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
 /// 读取 theme.toml，兼容 `[smtc2web.theme]` 节和顶层写法。
 fn read_theme(manifest: &Path) -> Result<(String, String), String> {
     let content = std::fs::read_to_string(manifest)
-        .map_err(|e| format!("读取 {} 失败: {}", manifest.display(), e))?;
+        .map_err(|e| tf!("bundle.read_failed", "path" => manifest.display(), "e" => e))?;
     let value: toml::Value = toml::from_str(&content)
-        .map_err(|e| format!("theme.toml 不是合法 TOML: {}", e))?;
+        .map_err(|e| tf!("bundle.invalid_toml", "e" => e))?;
     let theme = value
         .get("smtc2web")
         .and_then(|s| s.get("theme"))
@@ -197,7 +191,7 @@ fn read_theme(manifest: &Path) -> Result<(String, String), String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .ok_or("theme.toml 缺少 [smtc2web.theme] name")?;
+        .ok_or_else(|| tr("bundle.missing_name").to_string())?;
     let version = theme
         .get("version")
         .and_then(|v| v.as_str())
@@ -215,7 +209,7 @@ fn read_config(dir: &Path) -> Option<BundleConfig> {
     match toml::from_str::<BundleConfig>(&content) {
         Ok(config) => Some(config),
         Err(e) => {
-            log_warn!("忽略无效的 {}: {}", CONFIG_FILE, e);
+            log_warn!("{}", tf!("bundle.ignore_config", "path" => CONFIG_FILE, "e" => e));
             None
         }
     }
@@ -229,7 +223,7 @@ fn collect(
     out: &mut Vec<String>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("无法读取目录 {}: {}", dir.display(), e))?;
+        .map_err(|e| tf!("bundle.read_dir_failed", "path" => dir.display(), "e" => e))?;
     for entry in entries.flatten() {
         let path = entry.path();
         let rel = path
@@ -399,10 +393,10 @@ fn warn_if_bundling_sources(dir: &Path) {
         .collect();
     if !present.is_empty() {
         eprintln!(
-            "提示: 没有发现 index.html 等构建产物，但目录里还有 {}；",
-            present.join(" / ")
+            "{}",
+            tf!("bundle.sources_note", "dirs" => present.join(" / "))
         );
-        eprintln!("      通常应该先构建，再用 `smtc2web-dev bundle dist` 打包构建结果");
+        eprintln!("{}", tr("bundle.sources_hint"));
     }
 }
 
@@ -439,7 +433,7 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         return Ok(clean(path));
     }
-    let cwd = std::env::current_dir().map_err(|e| format!("无法获取当前目录: {}", e))?;
+    let cwd = std::env::current_dir().map_err(|e| tf!("bundle.cwd_failed", "e" => e))?;
     Ok(clean(&cwd.join(path)))
 }
 

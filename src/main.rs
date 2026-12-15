@@ -1,11 +1,13 @@
 mod bundle;
 mod framework;
+mod i18n;
 mod init;
 mod mcp;
 mod media;
 mod proxy;
 mod server;
 
+use crate::i18n::tr;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::net::IpAddr;
@@ -99,7 +101,8 @@ pub static CURRENT_APP_DISPLAY_NAME: LazyLock<Mutex<String>> =
 #[command(
     name = "smtc2web-dev",
     version,
-    about = "smtc2web 主题命令行工具：预览服务器、项目初始化与打包",
+    about = tr("cli.about"),
+    after_help = tr("cli.lang_after_help"),
     // 直接运行 `smtc2web-dev <目录>` 时是预览服务器；子命令是可选的。
     subcommand_negates_reqs = true,
     args_conflicts_with_subcommands = true
@@ -114,160 +117,105 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 用主流前端框架初始化一个 smtc2web 主题项目
+    #[command(about = tr("cli.cmd.init"))]
     Init(InitArgs),
 
-    /// 把构建好的主题目录打包成可上传的 zip 主题文件
+    #[command(about = tr("cli.cmd.bundle"))]
     Bundle(BundleArgs),
 
-    /// 启动 MCP（Model Context Protocol）服务端（stdio），供 AI 客户端调用
+    #[command(about = tr("cli.cmd.mcp"))]
     Mcp(mcp::McpArgs),
 }
 
 /// 预览服务器参数。
 #[derive(Parser)]
 struct ServeArgs {
-    /// 监听端口
-    #[arg(short = 'P', long, default_value_t = 3031)]
+    #[arg(short = 'P', long, default_value_t = 3031, help = tr("cli.serve.port"))]
     port: u16,
 
-    /// 监听地址
-    #[arg(long, default_value = "127.0.0.1")]
+    #[arg(long, default_value = "127.0.0.1", help = tr("cli.serve.host"))]
     host: String,
 
-    /// 不自动打开浏览器
-    #[arg(long)]
+    #[arg(long, help = tr("cli.serve.no_open"))]
     no_open: bool,
 
-    /// 强制使用 Vite 模式（等价于 --framework vite）
-    #[arg(long)]
+    #[arg(long, help = tr("cli.serve.vite"))]
     vite: bool,
 
-    /// 底层框架 dev server 的内部端口
-    #[arg(long = "vite-port", default_value_t = 5173)]
+    #[arg(
+        long = "vite-port",
+        default_value_t = 5173,
+        help = tr("cli.serve.vite_port")
+    )]
     vite_port: u16,
 
-    /// 底层框架：auto / none / vite / next / nuxt / astro / svelte / webpack / vue-cli / angular / script
-    #[arg(long, default_value = "auto")]
+    #[arg(long, default_value = "auto", help = tr("cli.serve.framework"))]
     framework: String,
 
-    /// 媒体进程过滤规则（默认读取 smtc2web 的 config.toml，再退回 "*"）
-    #[arg(long)]
+    #[arg(long, help = tr("cli.serve.process_filter"))]
     process_filter: Option<String>,
 
-    /// 主题目录（需包含 theme.toml）
-    #[arg(default_value = ".")]
+    #[arg(default_value = ".", help = tr("cli.serve.path"))]
     path: PathBuf,
 }
 
 /// `init` 子命令参数。
 #[derive(Parser)]
-#[command(
-    about = "用主流前端框架初始化一个 smtc2web 主题项目",
-    after_help = INIT_AFTER_HELP
-)]
+#[command(about = tr("cli.cmd.init"), after_help = tr("cli.init.after_help"))]
 pub struct InitArgs {
-    /// 框架模板（默认 vue）
     #[arg(
         long,
         value_name = "FRAMEWORK",
         value_parser = ["vue", "react", "svelte", "next", "astro", "nuxt"],
-        default_value = "vue"
+        default_value = "vue",
+        help = tr("cli.init.template")
     )]
     template: String,
 
-    /// 项目目录（默认为当前目录）
-    #[arg(value_name = "DIR")]
+    #[arg(value_name = "DIR", help = tr("cli.init.path"))]
     path: Option<PathBuf>,
 
-    /// 主题名写入 theme.toml 的 name 字段（默认取项目目录名）
-    #[arg(long)]
+    #[arg(long, help = tr("cli.init.name"))]
     name: Option<String>,
 
-    /// 主题作者，默认取当前系统用户名
-    #[arg(long)]
+    #[arg(long, help = tr("cli.init.author"))]
     author: Option<String>,
 
-    /// 不执行框架脚手架，只生成 smtc2web 主题文件
-    #[arg(long)]
+    #[arg(long, help = tr("cli.init.no_scaffold"))]
     no_scaffold: bool,
 
-    /// 在目标目录内直接执行脚手架（目录里的已有文件不会被删除）
-    #[arg(long)]
+    #[arg(long, help = tr("cli.init.in_place"))]
     in_place: bool,
 
-    /// 覆盖已存在的示例文件（覆盖前会备份到 .smtc2web-init-backup/）
-    #[arg(long)]
+    #[arg(long, help = tr("cli.init.overwrite"))]
     overwrite: bool,
 
-    /// 初始化完成后立即启动预览服务器
-    #[arg(long)]
+    #[arg(long, help = tr("cli.init.dev"))]
     dev: bool,
 
-    /// 直接传给脚手架命令的额外参数，用 `--` 分隔
-    #[arg(last = true, value_name = "ARGS")]
+    #[arg(last = true, value_name = "ARGS", help = tr("cli.init.extra_args"))]
     extra_args: Vec<String>,
 }
 
-const INIT_AFTER_HELP: &str = "\
-框架模板（用 --template 选择，默认 vue）:
-  vue      Vue 3 + Vite
-  react    React + Vite
-  svelte   Svelte + Vite
-  next     Next.js（App Router）
-  astro    Astro
-  nuxt     Nuxt
-
-示例:
-  smtc2web-dev init                                  在当前目录生成 Vue 主题
-  smtc2web-dev init my-theme --template react         在新目录 my-theme 中生成 React 主题
-  smtc2web-dev init --template next --name 我的主题    指定写入 theme.toml 的主题名
-  smtc2web-dev init . --template vue --in-place       在已有 Vite 项目中补全主题文件
-  smtc2web-dev init --dev                            初始化并立即启动预览服务器";
-
 /// `bundle` 子命令参数。
 #[derive(Parser)]
-#[command(
-    about = "把构建好的主题目录打包成可上传的 zip 主题文件",
-    after_help = BUNDLE_AFTER_HELP
-)]
+#[command(about = tr("cli.cmd.bundle"), after_help = tr("cli.bundle.after_help"))]
 pub struct BundleArgs {
-    /// 主题目录（需包含 theme.toml，通常是项目构建后的 dist/ 等目录）
-    #[arg(value_name = "DIR", default_value = ".")]
+    #[arg(value_name = "DIR", default_value = ".", help = tr("cli.bundle.path"))]
     path: PathBuf,
 
-    /// 输出的 zip 文件（省略时为主题名-版本.zip；以 .zip 结尾时视作文件，否则视作目录）
-    #[arg(short, long, value_name = "PATH")]
+    #[arg(short, long, value_name = "PATH", help = tr("cli.bundle.output"))]
     output: Option<PathBuf>,
 
-    /// 覆盖已存在的输出文件
-    #[arg(long)]
+    #[arg(long, help = tr("cli.bundle.force"))]
     force: bool,
 
-    /// 额外排除的 glob 模式（相对主题目录，可重复，例如 --exclude "*.map"）
-    #[arg(long, value_name = "GLOB")]
+    #[arg(long, value_name = "GLOB", help = tr("cli.bundle.exclude"))]
     exclude: Vec<String>,
 
-    /// 不排除任何文件，保留点文件和常见开发产物
-    #[arg(long)]
+    #[arg(long, help = tr("cli.bundle.no_default_excludes"))]
     no_default_excludes: bool,
 }
-
-const BUNDLE_AFTER_HELP: &str = "\
-始终排除: .smtc2web-init-backup/、.smtc2web-bundle.toml
-默认排除（--no-default-excludes 可关闭）:
-  .git/  .github/  node_modules/  .DS_Store  Thumbs.db
-  *.map  package.json  package-lock.json  yarn.lock  pnpm-lock.yaml  bun.lock  bun.lockb
-
-在主题目录放一个 .smtc2web-bundle.toml 可以自定义排除规则:
-  exclude = [\"*.ts\", \"src\"]   # 额外排除（glob）
-  no_default_excludes = true    # 可选：关闭默认排除
-
-示例:
-  smtc2web-dev bundle                    打包当前目录
-  smtc2web-dev bundle dist               打包 dist 目录
-  smtc2web-dev bundle dist -o build/     输出到 build/<主题名>-<版本>.zip
-  smtc2web-dev bundle dist --force       覆盖已存在的 zip";
 
 /* ======================== 主题信息 ======================== */
 
@@ -316,8 +264,8 @@ pub(crate) fn media_worker(state: Shared, process_filter: String) {
     #[cfg(target_os = "windows")]
     {
         if let Err(e) = media::smtc::run_event_driven(state, &process_filter) {
-            eprintln!("错误: Dev media event worker failed: {}", e);
-            log_error!("Dev media event worker failed: {}", e);
+            eprintln!("{}", tf!("msg.media_worker_failed", "e" => e));
+            log_error!("{}", tf!("msg.media_worker_failed_log", "e" => e));
         }
     }
 
@@ -327,8 +275,9 @@ pub(crate) fn media_worker(state: Shared, process_filter: String) {
         let session = match media::PlatformSession::new(&process_filter) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("错误: 创建媒体会话失败: {}", e);
-                log_error!("创建媒体会话失败: {}", e);
+                let message = tf!("msg.media_session_failed", "e" => e);
+                eprintln!("{}", message);
+                log_error!("{}", tf!("msg.media_session_failed_log", "e" => e));
                 return;
             }
         };
@@ -354,7 +303,8 @@ async fn wait_child(dev: &mut Option<framework::DevServer>) {
 /* ======================== 主入口（移植自 dev.rs run） ======================== */
 
 fn main() {
-    let cli = Cli::parse();
+    let args = i18n::init();
+    let cli = Cli::parse_from(args);
 
     // 预览服务器需要 tokio 运行时；init 本身是同步的，但它的 `--dev` 会启动服务器，
     // 因此在 init 分支里按需创建运行时（不能嵌套在已有运行时里）。
@@ -368,7 +318,8 @@ fn main() {
 
 /// 在独立的 tokio 运行时上启动预览服务器并阻塞到它退出。
 fn run_server(args: ServeArgs) {
-    let rt = tokio::runtime::Runtime::new().expect("无法创建 tokio 运行时");
+    let rt = tokio::runtime::Runtime::new()
+        .unwrap_or_else(|e| panic!("{}: {}", tr("msg.tokio_runtime"), e));
     rt.block_on(serve(args));
 }
 
@@ -376,7 +327,7 @@ fn run_server(args: ServeArgs) {
 fn run_init(args: InitArgs) {
     let template_id = args.template.as_str();
     let Some(template) = init::Template::by_id(template_id) else {
-        eprintln!("错误: 未知的框架模板 '{}'", template_id);
+        eprintln!("{}", tf!("msg.unknown_template", "template" => template_id));
         std::process::exit(2);
     };
 
@@ -387,8 +338,8 @@ fn run_init(args: InitArgs) {
         Vec::new()
     };
 
-    println!("smtc2web-dev init - 初始化 {} 主题", template.id);
-    println!("  目录: {}", dir.display());
+    println!("{}", tf!("init.banner", "template" => template.id));
+    println!("{}", tf!("init.dir", "path" => dir.display()));
     println!();
 
     let result = init::run(
@@ -408,40 +359,39 @@ fn run_init(args: InitArgs) {
         Ok(o) => o,
         Err(e) => {
             eprintln!();
-            eprintln!("错误: {}", e);
+            eprintln!("{}", tf!("msg.error_suffix", "e" => e));
             std::process::exit(1);
         }
     };
 
     println!();
-    println!("{} 主题初始化完成", "=".repeat(40));
-    println!("  目录:   {}", outcome.dir.display());
-    println!("  框架:   {}", outcome.template.id);
+    println!("{}", tf!("init.done", "bar" => "=".repeat(40)));
+    println!("{}", tf!("init.field_dir", "path" => outcome.dir.display()));
+    println!("{}", tf!("init.field_framework", "id" => outcome.template.id));
     println!(
-        "  脚手架: {}",
-        if outcome.scaffolded {
-            "已生成"
-        } else {
-            "未执行（仅补全 smtc2web 主题文件）"
-        }
+        "{}",
+        tf!(
+            "init.field_scaffold",
+            "status" => if outcome.scaffolded { tr("init.scaffold_generated") } else { tr("init.scaffold_skipped") }
+        )
     );
-    println!("  文件:   {} 个", outcome.written.len());
+    println!("{}", tf!("init.field_files", "n" => outcome.written.len()));
     if !outcome.overwritten.is_empty() {
-        println!("  覆盖:   {} 个文件", outcome.overwritten.len());
+        println!("{}", tf!("init.field_overwritten", "n" => outcome.overwritten.len()));
         for path in &outcome.overwritten {
             println!("          - {}", path);
         }
     }
     if let Some(backup) = &outcome.backup_dir {
-        println!("  备份:   原文件已备份到 {}", backup.display());
+        println!("{}", tf!("init.field_backup", "path" => backup.display()));
     }
     println!();
-    println!("下一步:");
+    println!("{}", tr("init.next_steps"));
     if !outcome.scaffolded && !args.no_scaffold {
-        println!("  1. 手动执行脚手架命令（见上方日志），或重新运行本命令");
-        println!("  2. 安装依赖并启动预览:");
+        println!("{}", tr("init.next_manual"));
+        println!("{}", tr("init.next_install_2"));
     } else {
-        println!("  1. 安装依赖并启动预览:");
+        println!("{}", tr("init.next_install_1"));
     }
     println!("       cd {}", outcome.dir.display());
     println!("       {}", package_manager_commands().1);
@@ -449,7 +399,7 @@ fn run_init(args: InitArgs) {
 
     if args.dev {
         println!();
-        println!("--dev 已指定，正在启动预览服务器...");
+        println!("{}", tr("init.dev_starting"));
         run_server(ServeArgs {
             port: 3031,
             host: "127.0.0.1".to_string(),
@@ -467,8 +417,8 @@ fn run_init(args: InitArgs) {
 
 /// 执行 `bundle`：把主题目录打包成 zip 并打印结果。
 fn run_bundle(args: BundleArgs) {
-    println!("smtc2web-dev bundle - 打包主题");
-    println!("  目录: {}", args.path.display());
+    println!("{}", tr("bundle.banner"));
+    println!("{}", tf!("init.dir", "path" => args.path.display()));
     println!();
 
     let result = bundle::run(
@@ -485,19 +435,19 @@ fn run_bundle(args: BundleArgs) {
         Ok(o) => o,
         Err(e) => {
             eprintln!();
-            eprintln!("错误: {}", e);
+            eprintln!("{}", tf!("msg.error_suffix", "e" => e));
             std::process::exit(1);
         }
     };
 
     println!();
-    println!("{} 主题打包完成", "=".repeat(40));
-    println!("  主题:   {} v{}", outcome.name, outcome.version);
-    println!("  文件:   {}", outcome.output.display());
-    println!("  内容:   {} 个文件", outcome.files);
-    println!("  压缩后: {}", human_size(outcome.bytes));
+    println!("{}", tf!("bundle.done", "bar" => "=".repeat(40)));
+    println!("{}", tf!("bundle.field_theme", "name" => outcome.name, "version" => outcome.version));
+    println!("{}", tf!("bundle.field_output", "path" => outcome.output.display()));
+    println!("{}", tf!("bundle.field_files", "n" => outcome.files));
+    println!("{}", tf!("bundle.field_size", "size" => human_size(outcome.bytes)));
     println!();
-    println!("把 zip 上传到 smtc2web 的主题页即可发布。");
+    println!("{}", tr("bundle.publish"));
 }
 
 /// 把字节数格式化成人类可读的大小。
@@ -534,18 +484,18 @@ pub fn package_manager_commands() -> (&'static str, &'static str) {
 }
 
 async fn serve(args: ServeArgs) {
-    println!("smtc2web-dev - 主题开发服务器");
+    println!("{}", tr("serve.banner"));
 
     // 1. 验证主题目录
     let theme_dir = match std::fs::canonicalize(&args.path) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("错误: 无效的主题目录 '{}': {}", args.path.display(), e);
+            eprintln!("{}", tf!("serve.invalid_dir", "path" => args.path.display(), "e" => e));
             std::process::exit(1);
         }
     };
     if !theme_dir.join("theme.toml").exists() {
-        eprintln!("错误: 未找到 theme.toml: {}", theme_dir.display());
+        eprintln!("{}", tf!("serve.no_manifest", "path" => theme_dir.display()));
         std::process::exit(1);
     }
 
@@ -580,7 +530,7 @@ async fn serve(args: ServeArgs) {
     let address: IpAddr = match args.host.parse() {
         Ok(a) => a,
         Err(_) => {
-            eprintln!("警告: 无效的监听地址 '{}', 使用 127.0.0.1", args.host);
+            eprintln!("{}", tf!("serve.invalid_host", "host" => args.host));
             IpAddr::from([127, 0, 0, 1])
         }
     };
@@ -588,7 +538,7 @@ async fn serve(args: ServeArgs) {
     // 7. 框架 dev server
     let mut dev = if let Some(ref launch) = launch {
         println!();
-        println!("检测到 {} 项目, 启动 dev server...", launch.name());
+        println!("{}", tf!("serve.detected", "name" => launch.name()));
         framework::start(&theme_dir, launch, args.vite_port).await
     } else {
         None
@@ -597,7 +547,7 @@ async fn serve(args: ServeArgs) {
     let proxy_port = if let Some(d) = dev.as_mut() {
         framework::wait_ready(d).await;
         if d.child.try_wait().ok().flatten().is_some() {
-            eprintln!("警告: 框架 dev server 启动失败, 回退到静态模式");
+            eprintln!("{}", tr("serve.fallback_static"));
             None
         } else {
             Some(d.port.clone())
@@ -619,7 +569,7 @@ async fn serve(args: ServeArgs) {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("错误: 无法监听 {}:{}: {}", address, args.port, e);
+            eprintln!("{}", tf!("serve.bind_failed", "address" => address, "port" => args.port, "e" => e));
             if let Some(d) = dev.as_mut() {
                 let _ = d.child.kill().await;
             }
@@ -641,32 +591,32 @@ async fn serve(args: ServeArgs) {
     println!("  Theme:      {}", theme_dir.display());
     if let Some(port) = &proxy_port {
         println!(
-            "  Framework:  http://localhost:{} (反向代理, 含 WebSocket HMR)",
-            port.load(Ordering::Relaxed)
+            "{}",
+            tf!("serve.framework_line", "port" => port.load(Ordering::Relaxed))
         );
     } else {
-        println!("  文件监控已启用");
+        println!("{}", tr("serve.watching"));
     }
     println!();
 
     if !args.no_open
         && let Err(e) = open::that(format!("http://{}", local_addr))
     {
-        eprintln!("警告: 打开浏览器失败: {}", e);
-        log_warn!("打开浏览器失败: {}", e);
+        eprintln!("{}", tf!("serve.open_failed", "e" => e));
+        log_warn!("{}", tf!("serve.open_failed", "e" => e));
     }
 
     // 11. 等待退出
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {
             println!();
-            println!("收到退出信号, 正在关闭...");
-            log_info!("收到退出信号, 正在关闭...");
+            println!("{}", tr("serve.shutdown_signal"));
+            log_info!("{}", tr("serve.shutdown_signal"));
         }
         _ = wait_child(&mut dev) => {
             println!();
-            println!("框架进程已退出, 正在关闭...");
-            log_info!("框架进程已退出, 正在关闭...");
+            println!("{}", tr("serve.shutdown_child"));
+            log_info!("{}", tr("serve.shutdown_child"));
         }
     }
 
@@ -677,6 +627,6 @@ async fn serve(args: ServeArgs) {
     server.shutdown();
     let handle = server.handle;
     let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
-    println!("开发服务器已关闭");
-    log_info!("开发服务器已关闭");
+    println!("{}", tr("serve.shutdown_done"));
+    log_info!("{}", tr("serve.shutdown_done"));
 }
