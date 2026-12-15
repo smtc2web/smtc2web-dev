@@ -159,7 +159,7 @@ pub fn run(dir: &Path, opts: &BundleOptions<'_>) -> Result<BundleOutcome, String
 
     // 输出到主题目录内部时，不要把自己（以及上次残留的临时文件）打进包里。
     let output_rel = output
-        .strip_prefix(&source)
+        .strip_prefix(strip_verbatim(&source))
         .ok()
         .map(|p| p.to_string_lossy().replace('\\', "/"));
     let tmp_rel = output_rel.as_ref().map(|p| format!("{}.part", p));
@@ -557,6 +557,20 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
     }
     let cwd = std::env::current_dir().map_err(|e| tf!("bundle.cwd_failed", "e" => e))?;
     Ok(clean(&cwd.join(path)))
+}
+
+/// Windows 上 `std::fs::canonicalize` 的结果带 `\\?\`（或 `\\?\UNC\`）前缀，而词法
+/// 拼出来的绝对路径没有；两者直接 `strip_prefix` 会失配。比较前先把前缀去掉。
+fn strip_verbatim(path: &Path) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
 }
 
 fn clean(path: &Path) -> PathBuf {

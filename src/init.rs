@@ -1125,7 +1125,8 @@ mod tests {
         };
 
         for raw in raw {
-            let raw = raw.to_string_lossy().to_string();
+            // 模板路径一律用 `/` 分隔；Windows 上 Path::join 会给出 `\`，先归一化再比对。
+            let raw = raw.to_string_lossy().replace('\\', "/");
             candidates.push(raw.clone());
             for ext in [".ts", ".js", ".tsx", ".jsx", ".vue", ".svelte", ".astro"] {
                 candidates.push(format!("{}{}", raw, ext));
