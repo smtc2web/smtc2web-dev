@@ -222,8 +222,19 @@ pub struct BundleArgs {
 
 /* ======================== 主题信息 ======================== */
 
+/// 定位主题清单：静态主题放在项目根目录；框架脚手架放在 `public/theme.toml`，
+/// 构建后才进入产物根目录。开发预览时两种位置都应识别。
+pub(crate) fn theme_manifest_path(theme_dir: &Path) -> Option<PathBuf> {
+    let root = theme_dir.join("theme.toml");
+    if root.is_file() {
+        return Some(root);
+    }
+    let public = theme_dir.join("public").join("theme.toml");
+    public.is_file().then_some(public)
+}
+
 pub(crate) fn parse_theme_info(theme_dir: &Path) -> Option<(String, String, String)> {
-    let theme_toml = theme_dir.join("theme.toml");
+    let theme_toml = theme_manifest_path(theme_dir)?;
     let content = std::fs::read_to_string(&theme_toml).ok()?;
     let toml_value: toml::Value = toml::from_str(&content).ok()?;
     let theme_section = toml_value
@@ -486,8 +497,11 @@ async fn serve(args: ServeArgs) {
             std::process::exit(1);
         }
     };
-    if !theme_dir.join("theme.toml").exists() {
-        eprintln!("{}", tf!("serve.no_manifest", "path" => theme_dir.display()));
+    if theme_manifest_path(&theme_dir).is_none() {
+        eprintln!(
+            "{}",
+            tf!("serve.no_manifest", "path" => theme_dir.display())
+        );
         std::process::exit(1);
     }
 
@@ -621,4 +635,50 @@ async fn serve(args: ServeArgs) {
     let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
     println!("{}", tr("serve.shutdown_done"));
     log_info!("{}", tr("serve.shutdown_done"));
+}
+
+/* ======================== 测试 ======================== */
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "smtc2web-dev-manifest-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn manifest_prefers_root_then_public() {
+        let dir = temp_dir("prefer");
+        // 只有 public/theme.toml：解析到 public。
+        std::fs::create_dir_all(dir.join("public")).unwrap();
+        std::fs::write(dir.join("public/theme.toml"), "[smtc2web.theme]\nname=\"p\"\n").unwrap();
+        assert_eq!(theme_manifest_path(&dir), Some(dir.join("public/theme.toml")));
+
+        // 根目录也有：优先根目录。
+        std::fs::write(dir.join("theme.toml"), "[smtc2web.theme]\nname=\"r\"\n").unwrap();
+        assert_eq!(theme_manifest_path(&dir), Some(dir.join("theme.toml")));
+
+        // 从 public/theme.toml 读取主题信息。
+        std::fs::remove_file(dir.join("theme.toml")).unwrap();
+        let (name, _, _) = parse_theme_info(&dir).expect("public 清单应可解析");
+        assert_eq!(name, "p");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn manifest_missing_returns_none() {
+        let dir = temp_dir("missing");
+        assert_eq!(theme_manifest_path(&dir), None);
+        assert!(parse_theme_info(&dir).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -425,7 +425,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
         "serve.invalid_dir",
         "Error: invalid theme directory '{path}': {e}",
     ),
-    ("serve.no_manifest", "Error: theme.toml not found: {path}"),
+    ("serve.no_manifest", "Error: theme.toml not found in {path} (root or public/)"),
     (
         "serve.invalid_host",
         "Warning: invalid listen address '{host}', using 127.0.0.1",
@@ -854,7 +854,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ),
     (
         "mcp.no_manifest",
-        "theme.toml not found or could not be parsed: {path}",
+        "theme.toml not found or could not be parsed: {path} (root or public/)",
     ),
 ];
 
@@ -1044,7 +1044,7 @@ pub static ZH: &[(&str, &str)] = &[
     ),
     ("serve.banner", "smtc2web-dev - 主题开发服务器"),
     ("serve.invalid_dir", "错误: 无效的主题目录 '{path}': {e}"),
-    ("serve.no_manifest", "错误: 未找到 theme.toml: {path}"),
+    ("serve.no_manifest", "错误: 未在 {path} 找到 theme.toml（根目录或 public/）"),
     (
         "serve.invalid_host",
         "警告: 无效的监听地址 '{host}', 使用 127.0.0.1",
@@ -1373,7 +1373,7 @@ pub static ZH: &[(&str, &str)] = &[
         "mcp.bundle_done",
         "主题打包完成\n主题: {name} v{version}\n输出: {path}\n结构: {root}/\n文件数: {n}\n大小: {size} 字节",
     ),
-    ("mcp.no_manifest", "未找到或无法解析 theme.toml: {path}"),
+    ("mcp.no_manifest", "未找到或无法解析 theme.toml: {path}（根目录或 public/）"),
 ];
 
 #[cfg(test)]

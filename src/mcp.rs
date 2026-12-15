@@ -323,7 +323,7 @@ fn theme_info_tool(args: &Value) -> Value {
         }
         None => error_result(tf!(
             "mcp.no_manifest",
-            "path" => dir.join("theme.toml").display()
+            "path" => dir.display()
         )),
     }
 }
