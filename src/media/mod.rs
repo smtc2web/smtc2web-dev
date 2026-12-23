@@ -4,13 +4,27 @@
 //! 跨平台的事件循环：把 `mediacollector::SessionInfo` 映射成 crate 共享的
 //! `Song`，写入 `Shared` 状态供服务器/SSE 使用。
 
-use crate::{CURRENT_APP_DISPLAY_NAME, CURRENT_APP_ID, Shared, Song, format_duration};
+use crate::{CURRENT_APP_DISPLAY_NAME, CURRENT_APP_ID, NowPayload, Shared, Song, format_duration};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mediacollector::{ArtworkSource, Manager, Selection};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::broadcast;
+
+/// 序列化并广播最新状态给 `/api/now/stream` 订阅者。
+fn publish_now(now_tx: Option<&broadcast::Sender<NowPayload>>, song: &Song) {
+    if let Some(tx) = now_tx {
+        let payload = Arc::new(serde_json::to_vec(song).unwrap_or_default());
+        let _ = tx.send(payload);
+    }
+}
 
 /// 运行媒体采集循环，直到进程退出。返回的错误信息用于展示初始化失败原因。
-pub(crate) fn run(state: &Shared, process_filter: &str) -> Result<(), String> {
+pub(crate) fn run(
+    state: &Shared,
+    process_filter: &str,
+    now_tx: Option<&broadcast::Sender<NowPayload>>,
+) -> Result<(), String> {
     let manager = Manager::new().map_err(|e| format!("{e:?}"))?;
     let selection = Selection::with_app_filter(process_filter);
     let events = manager.events();
@@ -85,12 +99,14 @@ pub(crate) fn run(state: &Shared, process_filter: &str) -> Result<(), String> {
             }
             None => {
                 if last_song != Song::default() || cached_art.is_some() {
-                    *state.write().unwrap() = Song::default();
+                    let empty = Song::default();
+                    *state.write().unwrap() = empty.clone();
                     *CURRENT_APP_ID.lock().unwrap() = String::new();
                     *CURRENT_APP_DISPLAY_NAME.lock().unwrap() = String::new();
-                    last_song = Song::default();
+                    last_song = empty.clone();
                     last_position = None;
                     cached_art = None;
+                    publish_now(now_tx, &empty);
                 }
                 wait(&events, Duration::from_millis(500));
                 continue;
@@ -109,6 +125,7 @@ pub(crate) fn run(state: &Shared, process_filter: &str) -> Result<(), String> {
             *state.write().unwrap() = current_song.clone();
             last_song = current_song.clone();
             last_position = current_song.position.clone();
+            publish_now(now_tx, &current_song);
         }
 
         let tick = if current_song.is_playing {

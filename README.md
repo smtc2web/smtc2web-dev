@@ -55,7 +55,7 @@ cd my-theme
 # 2. 安装依赖
 pnpm install        # 或 npm install / yarn / bun
 
-# 3. 启动预览（同时启动框架 dev server，并反向代理 /api/now）
+# 3. 启动预览（同时启动框架 dev server，提供 /api/now 与 SSE 并反向代理其余请求）
 smtc2web-dev --dev
 
 # 4. 构建并打包成可上传的 zip
@@ -82,7 +82,7 @@ smtc2web-dev bundle       # 自动探测 dist/，输出 <主题名>.zip
 
 - `public/theme.toml`：主题清单，含 smtc2web 必需的 `[smtc2web.theme]` 配置节；构建时复制到产物根目录；
 - `.gitignore`：忽略依赖、构建产物与环境变量等常见文件（脚手架已生成时合并，不覆盖你的规则）；
-- `src/lib/smtc2web.ts`：读取 `GET /api/now` 的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；
+- `src/lib/smtc2web.ts`：读取 `GET /api/now` / `GET /api/now/stream` 的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；
 - 各框架的示例组件与样式：背景透明、贴合浏览器源尺寸，可直接改成自己的样子；
 - `README.md` 与 `AGENTS.md`（给 AI 编码代理看的主题开发约定），以及 `package.json` 里的 `smtc2web:dev` 脚本。
 
@@ -186,9 +186,9 @@ my-theme/
 smtc2web-dev [PATH] [OPTIONS]
 ```
 
-- 有框架项目时：启动框架 dev server（Vite / Next / Nuxt …），并把除 `/api/now` 外的请求反向代理过去（含 WebSocket HMR）；
+- 有框架项目时：启动框架 dev server（Vite / Next / Nuxt …），并把除 `/api/now`、`/api/now/stream` 外的请求反向代理过去（含 WebSocket HMR）；
 - 只有 `index.html` 时：以静态模式提供文件，并通过 SSE 在文件变化时自动刷新页面；
-- 无论哪种模式都会提供 `GET /api/now`，返回当前播放信息（字段与 smtc2web 一致）。
+- 无论哪种模式都会提供 `GET /api/now` 与 SSE 端点 `GET /api/now/stream`（事件 `now`，data 与 `/api/now` 一致），返回当前播放信息（字段与 smtc2web 一致）。
 
 ### 播放信息来源与平台支持
 

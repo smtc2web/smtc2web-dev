@@ -557,7 +557,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n# 1. Install dependencies\
 \n{install}\
 \n\
-\n# 2. Start the preview: smtc2web-dev starts the framework dev server and reverse-proxies /api/now\
+\n# 2. Start the preview: smtc2web-dev starts the framework dev server, serves /api/now and /api/now/stream, and proxies the rest\
 \nsmtc2web-dev --dev\
 \n\
 \n# 3. Open http://127.0.0.1:3031 to see the currently playing media\
@@ -575,7 +575,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n\
 \n- `public/theme.toml`: theme manifest, copied to the build output root; smtc2web uses it to recognize the theme (a `[smtc2web.theme]` section is required).\
 \n- {doc}\
-\n- The theme reads playback info from `GET /api/now`; in production the page is served by smtc2web, so always use relative paths with `fetch`.\
+\n- The theme reads playback info from `GET /api/now` or the SSE endpoint `GET /api/now/stream`; in production the page is served by smtc2web, so always use relative paths.\
 \n\
 \n## Publish\
 \n\
@@ -617,7 +617,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n# Install dependencies\
 \n{install}\
 \n\
-\n# Dev preview: smtc2web-dev starts the framework dev server and reverse-proxies /api/now\
+\n# Dev preview: smtc2web-dev starts the framework dev server, serves /api/now and /api/now/stream, and proxies the rest\
 \nsmtc2web-dev --dev\
 \n\
 \n# Production build\
@@ -629,9 +629,9 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n\
 \n## Rules\
 \n\
-\n- Playback data comes from `GET /api/now` only. Reuse the helpers in the\
+\n- Playback data comes from `GET /api/now` and `GET /api/now/stream` only. Reuse the helpers in the\
 \n  theme's `smtc2web.ts` client (`watchNow` / `fetchNow` / `applyFontFamily`)\
-\n  instead of re-implementing polling.\
+\n  instead of re-implementing SSE or polling (`watchNow` already prefers SSE and falls back on old servers).\
 \n- In production the page is served by smtc2web, so `fetch` must use relative\
 \n  paths — never hardcode hostnames or ports.\
 \n- The page overlays the player: keep the background transparent unless the\
@@ -1135,7 +1135,7 @@ pub static ZH: &[(&str, &str)] = &[
 \n# 1. 安装依赖\
 \n{install}\
 \n\
-\n# 2. 启动预览：smtc2web-dev 会同时启动框架 dev server 并反向代理 /api/now\
+\n# 2. 启动预览：smtc2web-dev 会同时启动框架 dev server，提供 /api/now 与 /api/now/stream，并反向代理其余请求\
 \nsmtc2web-dev --dev\
 \n\
 \n# 3. 打开 http://127.0.0.1:3031 ，页面会显示当前正在播放的媒体\
@@ -1153,8 +1153,8 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n- `public/theme.toml`：主题清单，构建时复制到产物根目录，smtc2web 通过它识别主题（必须有 `[smtc2web.theme]` 配置节）。\
 \n- {doc}\
-\n- 主题通过 `GET /api/now` 获取正在播放的信息；正式使用时页面由 smtc2web 提供，\
-\n  所以 `fetch` 一律使用相对路径。\
+\n- 主题通过 `GET /api/now` 或 SSE 端点 `GET /api/now/stream` 获取正在播放的信息；\
+\n  正式使用时页面由 smtc2web 提供，所以请求一律使用相对路径。\
 \n\
 \n## 发布\
 \n\
@@ -1195,7 +1195,7 @@ pub static ZH: &[(&str, &str)] = &[
 \n# 安装依赖\
 \n{install}\
 \n\
-\n# 开发预览：smtc2web-dev 会同时启动框架 dev server 并反向代理 /api/now\
+\n# 开发预览：smtc2web-dev 会同时启动框架 dev server，提供 /api/now 与 /api/now/stream，并反向代理其余请求\
 \nsmtc2web-dev --dev\
 \n\
 \n# 生产构建\
@@ -1207,8 +1207,9 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n## 约定\
 \n\
-\n- 播放数据只来自 `GET /api/now`。请复用 `smtc2web.ts` 客户端里的\
-\n  `watchNow` / `fetchNow` / `applyFontFamily`，不要另写轮询。\
+\n- 播放数据只来自 `GET /api/now` 与 `GET /api/now/stream`。请复用 `smtc2web.ts` 客户端里的\
+\n  `watchNow` / `fetchNow` / `applyFontFamily`，不要另写 SSE 或轮询\
+\n  （`watchNow` 已优先使用 SSE，并在旧版服务上自动回退轮询）。\
 \n- 正式使用时页面由 smtc2web 提供，`fetch` 一律使用相对路径，\
 \n  不要写死域名或端口。\
 \n- 页面是叠在播放器上的：背景保持透明，除非主题确实需要不透明底板。\

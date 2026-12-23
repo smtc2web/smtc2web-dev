@@ -1,6 +1,6 @@
-use crate::Shared;
 use crate::proxy;
 use crate::tf;
+use crate::{NowPayload, Shared};
 use futures_util::StreamExt;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, oneshot};
-use tokio_stream::wrappers::{BroadcastStream, IntervalStream};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_stream::wrappers::{BroadcastStream, IntervalStream, ReceiverStream};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = BoxBody<Bytes, BoxError>;
@@ -46,7 +46,8 @@ pub struct ServerConfig {
     pub theme_dir: PathBuf,
     pub state: Shared,
     pub reload_tx: broadcast::Sender<()>,
-    /// Some => 框架模式，全部请求（除 /api/now）反向代理到该端口
+    pub now_tx: broadcast::Sender<NowPayload>,
+    /// Some => 框架模式，全部请求（除 /api/now、/api/now/stream）反向代理到该端口
     pub proxy_port: Option<Arc<AtomicU16>>,
 }
 
@@ -69,6 +70,7 @@ struct AppState {
     theme_dir: PathBuf,
     state: Shared,
     reload_tx: broadcast::Sender<()>,
+    now_tx: broadcast::Sender<NowPayload>,
     proxy_port: Option<Arc<AtomicU16>>,
 }
 
@@ -80,6 +82,7 @@ pub async fn start(cfg: ServerConfig) -> std::io::Result<Server> {
         theme_dir: cfg.theme_dir,
         state: cfg.state,
         reload_tx: cfg.reload_tx,
+        now_tx: cfg.now_tx,
         proxy_port: cfg.proxy_port,
     });
 
@@ -127,6 +130,10 @@ async fn handle_request(
         return Ok(respond(StatusCode::OK, "application/json", data));
     }
 
+    if path == "/api/now/stream" {
+        return Ok(now_stream_response(app.state.clone(), &app.now_tx));
+    }
+
     if path == "/__dev_reload" && app.proxy_port.is_none() {
         return Ok(sse_response(&app.reload_tx));
     }
@@ -151,6 +158,70 @@ fn respond(status: StatusCode, content_type: &str, data: impl Into<Bytes>) -> Re
         .status(status)
         .header(CONTENT_TYPE, content_type)
         .body(body_full(data))
+        .unwrap()
+}
+
+fn json_payload(state: &Shared) -> NowPayload {
+    let song = state.read().unwrap();
+    Arc::new(serde_json::to_vec(&*song).unwrap_or_else(|_| b"{}".to_vec()))
+}
+
+fn sse_now_frame(payload: &[u8]) -> Frame<Bytes> {
+    let mut frame = Vec::with_capacity(payload.len() + 20);
+    frame.extend_from_slice(b"event:now\ndata:");
+    frame.extend_from_slice(payload);
+    frame.extend_from_slice(b"\n\n");
+    Frame::data(Bytes::from(frame))
+}
+
+/// 媒体状态 SSE：连接后先发当前快照，之后在状态变化时推送 `now` 事件。
+fn now_stream_response(state: Shared, now_tx: &broadcast::Sender<NowPayload>) -> Response<Body> {
+    let mut updates = now_tx.subscribe();
+    let (tx, rx) = mpsc::channel::<Result<Frame<Bytes>, BoxError>>(8);
+
+    tokio::spawn(async move {
+        if tx
+            .send(Ok(sse_now_frame(&json_payload(&state))))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let mut ticker = tokio::time::interval(Duration::from_secs(15));
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                update = updates.recv() => match update {
+                    Ok(payload) => {
+                        if tx.send(Ok(sse_now_frame(&payload))).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if tx.send(Ok(sse_now_frame(&json_payload(&state)))).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                _ = ticker.tick() => {
+                    if tx
+                        .send(Ok(Frame::data(Bytes::from_static(b": keep-alive\n\n"))))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header("cache-control", "no-cache")
+        .body(BodyExt::boxed(StreamBody::new(ReceiverStream::new(rx))))
         .unwrap()
 }
 
@@ -308,6 +379,7 @@ mod tests {
             theme_dir,
             state: Arc::new(std::sync::RwLock::new(crate::Song::default())),
             reload_tx: broadcast::channel(16).0,
+            now_tx: broadcast::channel(16).0,
             proxy_port: proxy_port.map(|p| Arc::new(AtomicU16::new(p))),
         })
         .await
@@ -349,6 +421,64 @@ mod tests {
         let (status, _) = send(addr, "GET", "/../Cargo.toml", "").await;
         assert_ne!(status, StatusCode::OK, "路径穿越未被拦截");
 
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn streams_now_events_with_utf8() {
+        let dir = temp_theme("now-stream");
+        let state: Shared = Arc::default();
+        let (now_tx, _) = broadcast::channel(16);
+        let mut server = start(ServerConfig {
+            address: IpAddr::from([127, 0, 0, 1]),
+            port: 0,
+            theme_dir: dir.clone(),
+            state: state.clone(),
+            reload_tx: broadcast::channel(16).0,
+            now_tx: now_tx.clone(),
+            proxy_port: None,
+        })
+        .await
+        .unwrap();
+        let addr = server.addr;
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "GET /api/now/stream HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            addr.port()
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+
+        async fn read_until(stream: &mut tokio::net::TcpStream, needle: &str) -> String {
+            let mut acc = String::new();
+            let mut buf = [0u8; 1024];
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !acc.contains(needle) {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0, "SSE 流提前结束");
+                    acc.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            })
+            .await
+            .expect("等待 SSE 事件超时");
+            acc
+        }
+
+        let first = read_until(&mut stream, "\"title\":\"\"").await;
+        assert!(
+            first.contains("text/event-stream; charset=utf-8"),
+            "{first}"
+        );
+        assert!(first.contains("event:now"), "{first}");
+
+        state.write().unwrap().title = "新歌".into();
+        let payload = json_payload(&state);
+        now_tx.send(payload).unwrap();
+        let update = read_until(&mut stream, "新歌").await;
+        assert!(update.contains("event:now"), "{update}");
+
+        drop(stream);
         server.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

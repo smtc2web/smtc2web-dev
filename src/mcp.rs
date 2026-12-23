@@ -36,7 +36,7 @@ pub fn run(args: McpArgs) {
         .unwrap_or_else(|| "*".to_string());
     std::thread::spawn({
         let state = state.clone();
-        move || crate::media_worker(state, filter)
+        move || crate::media_worker(state, filter, None)
     });
 
     eprintln!("{}", tf!("mcp.started", "name" => SERVER_NAME));

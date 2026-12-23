@@ -90,6 +90,9 @@ pub fn format_duration(seconds: u64) -> String {
 
 pub type Shared = Arc<RwLock<Song>>;
 
+/// `/api/now/stream` SSE 广播的已序列化 `Song` JSON 负载。
+pub type NowPayload = Arc<Vec<u8>>;
+
 pub static CURRENT_APP_ID: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new(String::new()));
 
 pub static CURRENT_APP_DISPLAY_NAME: LazyLock<Mutex<String>> =
@@ -274,10 +277,14 @@ pub(crate) fn config_process_filter() -> Option<String> {
 
 /* ======================== 媒体线程（移植自 dev.rs dev_media_worker） ======================== */
 
-pub(crate) fn media_worker(state: Shared, process_filter: String) {
+pub(crate) fn media_worker(
+    state: Shared,
+    process_filter: String,
+    now_tx: Option<broadcast::Sender<NowPayload>>,
+) {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        if let Err(e) = media::run(&state, &process_filter) {
+        if let Err(e) = media::run(&state, &process_filter, now_tx.as_ref()) {
             eprintln!("{}", tf!("msg.media_worker_failed", "e" => e));
             log_error!("{}", tf!("msg.media_worker_failed_log", "e" => e));
         }
@@ -285,7 +292,7 @@ pub(crate) fn media_worker(state: Shared, process_filter: String) {
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
-        let _ = (state, process_filter);
+        let _ = (state, process_filter, now_tx);
     }
 }
 
@@ -519,6 +526,7 @@ async fn serve(args: ServeArgs) {
 
     // 4. 媒体
     let state: Shared = Arc::default();
+    let (now_tx, _) = broadcast::channel::<NowPayload>(16);
     let process_filter = args
         .process_filter
         .clone()
@@ -526,7 +534,8 @@ async fn serve(args: ServeArgs) {
         .unwrap_or_else(|| "*".to_string());
     std::thread::spawn({
         let s = state.clone();
-        move || media_worker(s, process_filter)
+        let now_tx = now_tx.clone();
+        move || media_worker(s, process_filter, Some(now_tx))
     });
 
     // 5. 热重载通道
@@ -569,6 +578,7 @@ async fn serve(args: ServeArgs) {
         theme_dir: theme_dir.clone(),
         state,
         reload_tx: reload_tx.clone(),
+        now_tx,
         proxy_port: proxy_port.clone(),
     })
     .await

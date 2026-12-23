@@ -6,15 +6,16 @@
  *
  * 三条使用约定（也是与 `smtc2web-dev` 预览服务器的约定）：
  *
- * 1. 数据接口是 `GET /api/now`，返回下面的 `NowPlaying` 结构。
- *    `smtc2web-dev` 与正版 smtc2web 都实现了这个接口，因此开发预览与最终
+ * 1. 数据接口是 `GET /api/now`，返回下面的 `NowPlaying` 结构；实时推送接口是
+ *    `GET /api/now/stream`（SSE `now` 事件，data 与 `/api/now` 相同）。
+ *    `smtc2web-dev` 与正版 smtc2web 都实现了这两个接口，因此开发预览与最终
  *    上线看到的数据完全一致。
- * 2. `fetch` 一律使用**相对路径**（如 `"/api/now"`）。浏览器源最终会从
- *    `http://localhost:3030` 加载页面，相对路径天然指向正确的主机；硬编码
- *    完整地址会让开发预览与正式环境互相冲突。
+ * 2. 请求一律使用**相对路径**（如 `"/api/now"`、`"/api/now/stream"`）。浏览器源
+ *    最终会从 `http://localhost:3030` 加载页面，相对路径天然指向正确的主机；
+ *    硬编码完整地址会让开发预览与正式环境互相冲突。
  * 3. 上层框架（Vite 等）自带的开发服务器运行在另一个端口上，页面里的
  *    请求会先发给 `smtc2web-dev`，再由它反向代理到框架 dev server 并注入
- *    `/api/now`，所以上面两条在 `--dev` 模式下同样成立。
+ *    `/api/now` 与 `/api/now/stream`，所以上面两条在 `--dev` 模式下同样成立。
  */
 
 /** `/api/now` 返回的"正在播放"信息。 */
@@ -54,13 +55,24 @@ export interface NowPlaying {
 }
 
 const NOW_ENDPOINT = "/api/now";
+const NOW_STREAM_ENDPOINT = "/api/now/stream";
 
-/** 正在播放时的高频轮询间隔（毫秒）。 */
+/** 正在播放时的高频轮询间隔（毫秒），仅在回退轮询时使用。 */
 const PLAYING_INTERVAL = 200;
-/** 暂停或没有媒体时的低频轮询间隔（毫秒）。 */
+/** 暂停或没有媒体时的低频轮询间隔（毫秒），仅在回退轮询时使用。 */
 const IDLE_INTERVAL = 1000;
 /** 出错后的重试间隔（毫秒）。 */
 const RETRY_INTERVAL = 1000;
+
+/** 把接口返回的原始对象规范化为 `NowPlaying`；无媒体时返回 `null`。 */
+function normalizeNow(data: unknown): NowPlaying | null {
+  // smtc2web 在没有任何媒体会话时返回一个所有字段都是默认值的对象，
+  // 用 `title`、`artist` 与 `is_playing` 是否为空来判断"有没有在播放"。
+  if (!data || typeof data !== "object") return null;
+  const now = data as Partial<NowPlaying>;
+  if (!now.title && !now.artist && !now.is_playing) return null;
+  return now as NowPlaying;
+}
 
 /**
  * 拉取一次当前播放信息。
@@ -72,12 +84,7 @@ export async function fetchNow(): Promise<NowPlaying | null> {
     const res = await fetch(NOW_ENDPOINT, { cache: "no-store" });
     if (!res.ok) return null;
     const data: unknown = await res.json();
-    // smtc2web 在没有任何媒体会话时返回一个所有字段都是默认值的对象，
-    // 用 `title` 和 `artist` 是否为空来判断"有没有在播放"。
-    if (!data || typeof data !== "object") return null;
-    const now = data as Partial<NowPlaying>;
-    if (!now.title && !now.artist && !now.is_playing) return null;
-    return now as NowPlaying;
+    return normalizeNow(data);
   } catch {
     // 请求失败（例如 smtc2web 没启动）不应让预览页面白屏，交给调用方重试。
     return null;
@@ -87,7 +94,8 @@ export async function fetchNow(): Promise<NowPlaying | null> {
 /**
  * 持续订阅播放信息，返回取消订阅函数。
  *
- * 播放中每 200ms 拉取一次，暂停时降低到 1s；请求失败时 1s 后重试。
+ * 优先通过 `GET /api/now/stream`（SSE `now` 事件）接收实时推送；
+ * 连接到旧版 smtc2web（没有该端点）时自动回退到 `/api/now` 轮询。
  * 数据没有变化时不会触发回调，可以直接在里面做渲染 / 写 DOM。
  */
 export function watchNow(
@@ -95,26 +103,62 @@ export function watchNow(
 ): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let source: EventSource | undefined;
+  let polling = false;
   let lastKey = "";
 
-  const tick = async () => {
-    if (stopped) return;
-    const now = await fetchNow();
-    let delay = now?.is_playing ? PLAYING_INTERVAL : IDLE_INTERVAL;
-    if (now === null) delay = RETRY_INTERVAL;
-
+  const emit = (now: NowPlaying | null) => {
     const key = JSON.stringify(now);
-    if (key !== lastKey) {
-      lastKey = key;
-      onChange(now);
-    }
-    if (!stopped) timer = setTimeout(tick, delay);
+    if (key === lastKey) return;
+    lastKey = key;
+    onChange(now);
   };
 
-  void tick();
+  const poll = async () => {
+    if (stopped) return;
+    const now = await fetchNow();
+    emit(now);
+    if (stopped) return;
+    let delay = now?.is_playing ? PLAYING_INTERVAL : IDLE_INTERVAL;
+    if (now === null) delay = RETRY_INTERVAL;
+    timer = setTimeout(poll, delay);
+  };
+
+  const startPolling = () => {
+    if (stopped || polling) return;
+    polling = true;
+    source?.close();
+    source = undefined;
+    void poll();
+  };
+
+  if (typeof EventSource === "undefined") {
+    startPolling();
+  } else {
+    const es = new EventSource(NOW_STREAM_ENDPOINT);
+    source = es;
+    es.addEventListener("now", (event) => {
+      try {
+        const data: unknown = JSON.parse((event as MessageEvent).data);
+        emit(normalizeNow(data));
+      } catch {
+        // 忽略无法解析的事件，等待下一次推送。
+      }
+    });
+    es.onerror = () => {
+      if (stopped || source !== es) return;
+      // CONNECTING 时浏览器会自动重连；CLOSED 表示端点不可用（旧版
+      // smtc2web 没有该端点）或连接被关闭，此时降级为旧轮询。
+      if (es.readyState === EventSource.CLOSED) {
+        startPolling();
+      }
+    };
+  }
 
   return () => {
     stopped = true;
+    source?.close();
+    source = undefined;
     if (timer !== undefined) clearTimeout(timer);
   };
 }
