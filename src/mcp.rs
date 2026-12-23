@@ -161,6 +161,11 @@ fn tool_definitions() -> Value {
                     "dir": { "type": "string", "description": tr("mcp.arg.dir") },
                     "name": { "type": "string", "description": tr("mcp.arg.name") },
                     "author": { "type": "string", "description": tr("mcp.arg.author") },
+                    "type": {
+                        "type": "string",
+                        "enum": ["sse", "json"],
+                        "description": tr("mcp.arg.type")
+                    },
                     "no_scaffold": { "type": "boolean", "description": tr("mcp.arg.no_scaffold") },
                     "in_place": { "type": "boolean", "description": tr("mcp.arg.in_place") },
                     "overwrite": { "type": "boolean", "description": tr("mcp.arg.overwrite") }
@@ -225,6 +230,14 @@ fn init_tool(args: &Value) -> Value {
         return error_result(tf!("mcp.unknown_template", "template" => template_id));
     };
 
+    let theme_type = match args.get("type").and_then(Value::as_str) {
+        Some(value) => match init::ThemeType::parse(value) {
+            Some(theme_type) => theme_type,
+            None => return error_result(tf!("msg.unknown_theme_type", "type" => value)),
+        },
+        None => init::ThemeType::default(),
+    };
+
     let dir = PathBuf::from(args.get("dir").and_then(Value::as_str).unwrap_or("."));
     let name = args.get("name").and_then(Value::as_str);
     let author = args.get("author").and_then(Value::as_str);
@@ -242,6 +255,7 @@ fn init_tool(args: &Value) -> Value {
             template,
             name,
             author,
+            theme_type,
             overwrite: &overwrite,
             in_place,
             no_scaffold,
@@ -258,6 +272,7 @@ fn init_tool(args: &Value) -> Value {
                 "mcp.init_done",
                 "dir" => outcome.dir.display(),
                 "framework" => outcome.template.id,
+                "type" => outcome.theme_type.as_str(),
                 "scaffold" => scaffold,
                 "n" => outcome.written.len()
             );

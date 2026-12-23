@@ -258,6 +258,10 @@ pub static EN: &[(&str, &str)] = &[
         "Theme author (default: current system username)",
     ),
     (
+        "cli.init.type",
+        "Theme data type: sse (EventSource /api/now/stream) or json (/api/now polling) (default: sse)",
+    ),
+    (
         "cli.init.no_scaffold",
         "Skip framework scaffolding and only generate smtc2web theme files",
     ),
@@ -292,6 +296,7 @@ Framework templates (select with --template, default vue):\
 \n  smtc2web-dev init                             Generate a Vue theme in the current directory\
 \n  smtc2web-dev init my-theme --template react    Generate a React theme in a new my-theme directory\
 \n  smtc2web-dev init --template next --name \"My Theme\"  Theme name written to theme.toml\
+\n  smtc2web-dev init --type sse                  Generate an SSE theme using /api/now/stream\
 \n  smtc2web-dev init . --template vue --in-place  Complete theme files in an existing Vite project\
 \n  smtc2web-dev init --dev                       Initialize and immediately start the preview server",
     ),
@@ -362,15 +367,23 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
         "msg.unknown_template",
         "Error: unknown framework template '{template}'",
     ),
+    (
+        "msg.unknown_theme_type",
+        "Error: unknown theme type '{type}' (expected sse or json)",
+    ),
     ("msg.error_suffix", "Error: {e}"),
     (
         "init.banner",
-        "smtc2web-dev init - initializing {template} theme",
+        "smtc2web-dev init - initializing {template} ({type}) theme",
     ),
     ("init.dir", "  Directory: {path}"),
     ("init.done", "{bar} Theme initialization complete"),
     ("init.field_dir", "  Directory: {path}"),
     ("init.field_framework", "  Framework: {id}"),
+    ("init.field_type", "  Type:    {type}"),
+    ("init.field_git", "  Git:     {status}"),
+    ("init.git_created", "repository initialized"),
+    ("init.git_existing", "existing repository kept"),
     ("init.field_scaffold", "  Scaffold: {status}"),
     ("init.scaffold_generated", "generated"),
     (
@@ -504,6 +517,11 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
         "Failed to create directory {path}: {e}",
     ),
     ("init.copy_failed", "Failed to copy {path}: {e}"),
+    ("init.git_initialized", "Initialized Git repository"),
+    (
+        "init.git_init_failed",
+        "Warning: failed to initialize Git repository: {e}",
+    ),
     (
         "init.write_package_failed",
         "Failed to write package.json: {e}",
@@ -575,7 +593,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n\
 \n- `public/theme.toml`: theme manifest, copied to the build output root; smtc2web uses it to recognize the theme (a `[smtc2web.theme]` section is required).\
 \n- {doc}\
-\n- The theme reads playback info from `GET /api/now` or the SSE endpoint `GET /api/now/stream`; in production the page is served by smtc2web, so always use relative paths.\
+\n- {api}\
 \n\
 \n## Publish\
 \n\
@@ -629,15 +647,28 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
 \n\
 \n## Rules\
 \n\
-\n- Playback data comes from `GET /api/now` and `GET /api/now/stream` only. Reuse the helpers in the\
-\n  theme's `smtc2web.ts` client (`watchNow` / `fetchNow` / `applyFontFamily`)\
-\n  instead of re-implementing SSE or polling (`watchNow` already prefers SSE and falls back on old servers).\
-\n- In production the page is served by smtc2web, so `fetch` must use relative\
+\n{rules}- In production the page is served by smtc2web, so `fetch` must use relative\
 \n  paths — never hardcode hostnames or ports.\
 \n- The page overlays the player: keep the background transparent unless the\
 \n  theme explicitly needs an opaque surface.\
 \n- Run a production build to verify changes before finishing.\
 \n",
+    ),
+    (
+        "readme.api.json",
+        "The theme polls `GET /api/now` for playback info (type: `json`); in production the page is served by smtc2web, so always use relative paths.",
+    ),
+    (
+        "readme.api.sse",
+        "The theme subscribes to playback info through the SSE endpoint `GET /api/now/stream` (type: `sse`), falling back to `GET /api/now` on old smtc2web versions; in production the page is served by smtc2web, so always use relative paths.",
+    ),
+    (
+        "agents.rules.json",
+        "- Playback data comes from `GET /api/now` only (type: `json`). Reuse the helpers in the\n  theme's `smtc2web.ts` client (`watchNow` / `fetchNow` / `applyFontFamily`)\n  instead of re-implementing polling.\n",
+    ),
+    (
+        "agents.rules.sse",
+        "- Playback data comes from the SSE endpoint `GET /api/now/stream` (type: `sse`), with `GET /api/now` only as fallback. Reuse the helpers in the\n  theme's `smtc2web.ts` client (`watchNow` / `fetchNow` / `applyFontFamily`)\n  instead of re-implementing SSE or polling.\n",
     ),
     /* ---------- bundle ---------- */
     (
@@ -793,6 +824,10 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ),
     ("mcp.arg.author", "Theme author"),
     (
+        "mcp.arg.type",
+        "Theme data type: sse (EventSource /api/now/stream) or json (/api/now polling), default: sse",
+    ),
+    (
         "mcp.arg.no_scaffold",
         "Skip framework scaffolding and only generate theme files",
     ),
@@ -836,7 +871,7 @@ Always excluded: .smtc2web-init-backup/, .smtc2web-bundle.toml\
     ),
     (
         "mcp.init_done",
-        "Theme initialization complete\nDirectory: {dir}\nFramework: {framework}\nScaffold: {scaffold}\nFiles written: {n}",
+        "Theme initialization complete\nDirectory: {dir}\nFramework: {framework}\nType: {type}\nScaffold: {scaffold}\nFiles written: {n}",
     ),
     ("mcp.overwritten", "\nFiles overwritten: {n}"),
     ("mcp.backup", "\nBackup directory: {path}"),
@@ -899,6 +934,10 @@ pub static ZH: &[(&str, &str)] = &[
     ),
     ("cli.init.author", "主题作者，默认取当前系统用户名"),
     (
+        "cli.init.type",
+        "主题数据类型：sse（EventSource /api/now/stream）或 json（/api/now 轮询）（默认 sse）",
+    ),
+    (
         "cli.init.no_scaffold",
         "不执行框架脚手架，只生成 smtc2web 主题文件",
     ),
@@ -930,6 +969,7 @@ pub static ZH: &[(&str, &str)] = &[
 \n  smtc2web-dev init                                  在当前目录生成 Vue 主题\
 \n  smtc2web-dev init my-theme --template react         在新目录 my-theme 中生成 React 主题\
 \n  smtc2web-dev init --template next --name 我的主题    指定写入 theme.toml 的主题名\
+\n  smtc2web-dev init --type sse                       生成使用 /api/now/stream 的 SSE 主题\
 \n  smtc2web-dev init . --template vue --in-place       在已有 Vite 项目中补全主题文件\
 \n  smtc2web-dev init --dev                            初始化并立即启动预览服务器",
     ),
@@ -997,12 +1037,20 @@ pub static ZH: &[(&str, &str)] = &[
     ),
     ("msg.tokio_runtime", "无法创建 tokio 运行时"),
     ("msg.unknown_template", "错误: 未知的框架模板 '{template}'"),
+    (
+        "msg.unknown_theme_type",
+        "错误: 未知的主题类型 '{type}'（应为 sse 或 json）",
+    ),
     ("msg.error_suffix", "错误: {e}"),
-    ("init.banner", "smtc2web-dev init - 初始化 {template} 主题"),
+    ("init.banner", "smtc2web-dev init - 初始化 {template}（{type}）主题"),
     ("init.dir", "  目录: {path}"),
     ("init.done", "{bar} 主题初始化完成"),
     ("init.field_dir", "  目录:   {path}"),
     ("init.field_framework", "  框架:   {id}"),
+    ("init.field_type", "  类型:   {type}"),
+    ("init.field_git", "  Git:    {status}"),
+    ("init.git_created", "已创建仓库"),
+    ("init.git_existing", "保留已有仓库"),
     ("init.field_scaffold", "  脚手架: {status}"),
     ("init.scaffold_generated", "已生成"),
     (
@@ -1088,6 +1136,8 @@ pub static ZH: &[(&str, &str)] = &[
     ("init.remove_failed", "删除 {path} 失败: {e}"),
     ("init.mkdir_failed", "创建目录 {path} 失败: {e}"),
     ("init.copy_failed", "复制 {path} 失败: {e}"),
+    ("init.git_initialized", "已初始化 Git 仓库"),
+    ("init.git_init_failed", "警告: 初始化 Git 仓库失败: {e}"),
     ("init.write_package_failed", "写入 package.json 失败: {e}"),
     ("init.read_failed", "读取 {path} 失败: {e}"),
     ("init.gitignore_header", "# smtc2web 主题\n"),
@@ -1153,8 +1203,7 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n- `public/theme.toml`：主题清单，构建时复制到产物根目录，smtc2web 通过它识别主题（必须有 `[smtc2web.theme]` 配置节）。\
 \n- {doc}\
-\n- 主题通过 `GET /api/now` 或 SSE 端点 `GET /api/now/stream` 获取正在播放的信息；\
-\n  正式使用时页面由 smtc2web 提供，所以请求一律使用相对路径。\
+\n- {api}\
 \n\
 \n## 发布\
 \n\
@@ -1207,13 +1256,34 @@ pub static ZH: &[(&str, &str)] = &[
 \n\
 \n## 约定\
 \n\
-\n- 播放数据只来自 `GET /api/now` 与 `GET /api/now/stream`。请复用 `smtc2web.ts` 客户端里的\
-\n  `watchNow` / `fetchNow` / `applyFontFamily`，不要另写 SSE 或轮询\
-\n  （`watchNow` 已优先使用 SSE，并在旧版服务上自动回退轮询）。\
-\n- 正式使用时页面由 smtc2web 提供，`fetch` 一律使用相对路径，\
+\n{rules}- 正式使用时页面由 smtc2web 提供，`fetch` 一律使用相对路径，\
 \n  不要写死域名或端口。\
 \n- 页面是叠在播放器上的：背景保持透明，除非主题确实需要不透明底板。\
 \n- 改完代码后先跑一次生产构建验证，再提交。\
+\n",
+    ),
+    (
+        "readme.api.json",
+        "主题通过轮询 `GET /api/now` 获取正在播放的信息（类型：`json`）；\
+\n  正式使用时页面由 smtc2web 提供，所以请求一律使用相对路径。",
+    ),
+    (
+        "readme.api.sse",
+        "主题通过 SSE 端点 `GET /api/now/stream` 订阅正在播放的信息（类型：`sse`），\
+\n  旧版 smtc2web 会自动回退到 `GET /api/now` 轮询；\
+\n  正式使用时页面由 smtc2web 提供，所以请求一律使用相对路径。",
+    ),
+    (
+        "agents.rules.json",
+        "- 播放数据只来自 `GET /api/now`（类型：`json`）。请复用 `smtc2web.ts` 客户端里的\
+\n  `watchNow` / `fetchNow` / `applyFontFamily`，不要另写轮询。\
+\n",
+    ),
+    (
+        "agents.rules.sse",
+        "- 播放数据来自 SSE 端点 `GET /api/now/stream`（类型：`sse`），仅以 `GET /api/now` 作为旧版回退。\
+\n  请复用 `smtc2web.ts` 客户端里的 `watchNow` / `fetchNow` / `applyFontFamily`，\
+\n  不要另写 SSE 或轮询。\
 \n",
     ),
     /* ---------- bundle ---------- */
@@ -1330,6 +1400,10 @@ pub static ZH: &[(&str, &str)] = &[
     ("mcp.arg.dir", "项目目录，默认当前目录"),
     ("mcp.arg.name", "写入 theme.toml 的主题名，默认取项目目录名"),
     ("mcp.arg.author", "主题作者"),
+    (
+        "mcp.arg.type",
+        "主题数据类型：sse（EventSource /api/now/stream）或 json（/api/now 轮询），默认 sse",
+    ),
     ("mcp.arg.no_scaffold", "不执行框架脚手架，只生成主题文件"),
     ("mcp.arg.in_place", "直接在目标目录执行脚手架"),
     ("mcp.arg.overwrite", "覆盖已存在的示例文件（覆盖前会备份）"),
@@ -1356,7 +1430,7 @@ pub static ZH: &[(&str, &str)] = &[
     ("mcp.unknown_template", "未知的框架模板 '{template}'"),
     (
         "mcp.init_done",
-        "主题初始化完成\n目录: {dir}\n框架: {framework}\n脚手架: {scaffold}\n写入文件: {n} 个",
+        "主题初始化完成\n目录: {dir}\n框架: {framework}\n类型: {type}\n脚手架: {scaffold}\n写入文件: {n} 个",
     ),
     ("mcp.overwritten", "\n覆盖文件: {n} 个"),
     ("mcp.backup", "\n备份目录: {path}"),

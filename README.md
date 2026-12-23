@@ -82,16 +82,18 @@ smtc2web-dev bundle       # 自动探测 dist/，输出 <主题名>.zip
 
 - `public/theme.toml`：主题清单，含 smtc2web 必需的 `[smtc2web.theme]` 配置节；构建时复制到产物根目录；
 - `.gitignore`：忽略依赖、构建产物与环境变量等常见文件（脚手架已生成时合并，不覆盖你的规则）；
-- `src/lib/smtc2web.ts`：读取 `GET /api/now` / `GET /api/now/stream` 的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；
+- `src/lib/smtc2web.ts`：读取播放数据的客户端（`watchNow` / `fetchNow` / `applyFontFamily`），是主题获取播放数据的唯一入口；`--type sse`（默认）生成 `GET /api/now/stream` 的 SSE 实时推送示例（旧版 smtc2web 自动回退轮询），`--type json` 生成 `GET /api/now` 轮询示例；
 - 各框架的示例组件与样式：背景透明、贴合浏览器源尺寸，可直接改成自己的样子；
-- `README.md` 与 `AGENTS.md`（给 AI 编码代理看的主题开发约定），以及 `package.json` 里的 `smtc2web:dev` 脚本。
+- `README.md` 与 `AGENTS.md`（给 AI 编码代理看的主题开发约定），以及 `package.json` 里的 `smtc2web:dev` 脚本；
+- 自动执行 `git init` 创建 Git 仓库（已有仓库时保持原样，未安装 Git 时仅警告不中断）。
 
 ### 用法
 
 ```bash
-smtc2web-dev init                                   # 在当前目录生成 Vue 主题（默认）
+smtc2web-dev init                                   # 在当前目录生成 Vue 主题（默认 SSE）
 smtc2web-dev init my-theme --template react          # 在新目录生成 React 主题
 smtc2web-dev init --template next --name 我的主题     # 指定写进 theme.toml 的主题名
+smtc2web-dev init --type json                       # 改用 JSON 轮询示例代码（/api/now）
 smtc2web-dev init --dev                             # 初始化后立即启动预览服务器
 ```
 
@@ -102,6 +104,7 @@ smtc2web-dev init --dev                             # 初始化后立即启动�
 | `--template <FRAMEWORK>` | 框架模板：`vue`（默认）/ `react` / `svelte` / `next` / `astro` / `nuxt` |
 | `--name <NAME>` | 主题名（`theme.toml` 的 `name`），默认取项目目录名 |
 | `--author <AUTHOR>` | 作者，默认取当前系统用户名 |
+| `--type <sse\|json>` | 播放数据获取方式：`sse`（默认，订阅 `/api/now/stream`，旧版自动回退轮询）或 `json`（轮询 `/api/now`） |
 | `--no-scaffold` | 不跑脚手架，只生成 smtc2web 文件 |
 | `--in-place` | 在目标目录内直接跑脚手架（适用于目录里已有文件的情况） |
 | `--overwrite` | 覆盖已存在的示例文件，原文件备份到 `.smtc2web-init-backup/<时间戳>/` |
@@ -117,6 +120,7 @@ smtc2web-dev init --dev                             # 初始化后立即启动�
   不会改动你已经改过的 `theme.toml` / 示例代码。
 - **失败可降级**：脚手架装不上或没网时，仍然会生成可以打开的 smtc2web 主题文件，
   并提示你稍后手动执行脚手架命令。
+- **自动初始化 Git 仓库**：初始化完成后会在主题目录执行 `git init`；目录里已有仓库时跳过。
 - 脚手架不会自动安装依赖，`init` 结束后按提示执行一次包管理器安装即可。
 
 ## bundle
@@ -305,6 +309,7 @@ Options:
       --template <FRAMEWORK>  框架模板（默认 vue） [default: vue] [possible values: vue, react, svelte, next, astro, nuxt]
       --name <NAME>           主题名写入 theme.toml 的 name 字段（默认取项目目录名）
       --author <AUTHOR>       主题作者，默认取当前系统用户名
+      --type <TYPE>           主题数据类型：sse（EventSource /api/now/stream）或 json（/api/now 轮询）（默认 sse） [default: sse] [possible values: sse, json]
       --no-scaffold           不执行框架脚手架，只生成 smtc2web 主题文件
       --in-place              在目标目录内直接执行脚手架（目录里的已有文件不会被删除）
       --overwrite             覆盖已存在的示例文件（覆盖前会备份到 .smtc2web-init-backup/）

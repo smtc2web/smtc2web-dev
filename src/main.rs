@@ -184,6 +184,15 @@ pub struct InitArgs {
     #[arg(long, help = tr("cli.init.author"))]
     author: Option<String>,
 
+    #[arg(
+        long = "type",
+        value_name = "TYPE",
+        value_parser = ["sse", "json"],
+        default_value = "sse",
+        help = tr("cli.init.type")
+    )]
+    theme_type: String,
+
     #[arg(long, help = tr("cli.init.no_scaffold"))]
     no_scaffold: bool,
 
@@ -335,6 +344,10 @@ fn run_init(args: InitArgs) {
         eprintln!("{}", tf!("msg.unknown_template", "template" => template_id));
         std::process::exit(2);
     };
+    let Some(theme_type) = init::ThemeType::parse(&args.theme_type) else {
+        eprintln!("{}", tf!("msg.unknown_theme_type", "type" => args.theme_type));
+        std::process::exit(2);
+    };
 
     let dir = args.path.unwrap_or_else(|| PathBuf::from("."));
     let overwrite: Vec<&'static str> = if args.overwrite {
@@ -343,7 +356,10 @@ fn run_init(args: InitArgs) {
         Vec::new()
     };
 
-    println!("{}", tf!("init.banner", "template" => template.id));
+    println!(
+        "{}",
+        tf!("init.banner", "template" => template.id, "type" => theme_type.as_str())
+    );
     println!("{}", tf!("init.dir", "path" => dir.display()));
     println!();
 
@@ -353,6 +369,7 @@ fn run_init(args: InitArgs) {
             template,
             name: args.name.as_deref(),
             author: args.author.as_deref(),
+            theme_type,
             overwrite: &overwrite,
             in_place: args.in_place,
             no_scaffold: args.no_scaffold,
@@ -373,6 +390,15 @@ fn run_init(args: InitArgs) {
     println!("{}", tf!("init.done", "bar" => "=".repeat(40)));
     println!("{}", tf!("init.field_dir", "path" => outcome.dir.display()));
     println!("{}", tf!("init.field_framework", "id" => outcome.template.id));
+    println!(
+        "{}",
+        tf!("init.field_type", "type" => outcome.theme_type.as_str())
+    );
+    if outcome.git_initialized {
+        println!("{}", tf!("init.field_git", "status" => tr("init.git_created")));
+    } else if outcome.git_existing {
+        println!("{}", tf!("init.field_git", "status" => tr("init.git_existing")));
+    }
     println!(
         "{}",
         tf!(

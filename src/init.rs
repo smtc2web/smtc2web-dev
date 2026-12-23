@@ -30,6 +30,35 @@ enum FileKind {
     Render(&'static str),
     /// smtc2web 识别主题所必需的清单文件。
     Manifest,
+    /// 按 `--type <sse|json>` 选择 JSON 轮询或 SSE 实时推送客户端。
+    ApiClient,
+}
+
+/// 主题获取播放数据的方式（`init --type <sse|json>`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeType {
+    /// 使用 `GET /api/now/stream` 的 SSE 事件（旧版 smtc2web 回退到轮询）。
+    #[default]
+    Sse,
+    /// 使用 `GET /api/now` 的 JSON 轮询。
+    Json,
+}
+
+impl ThemeType {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "sse" => Some(Self::Sse),
+            "json" => Some(Self::Json),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sse => "sse",
+            Self::Json => "json",
+        }
+    }
 }
 
 /// 初始化模板。
@@ -64,7 +93,7 @@ macro_rules! template_files {
             // theme.toml 是 smtc2web 识别主题的关键；放在 public/ 下，构建时会被复制到产物根目录。
             TemplateFile { path: "public/theme.toml", kind: FileKind::Manifest, replaces: &[] },
             shared_file($style, SHARED_STYLE),
-            shared_file($client, SHARED_API_CLIENT),
+            shared_api_client($client),
             $(
                 render_file_replacing(
                     $path,
@@ -78,11 +107,16 @@ macro_rules! template_files {
     };
 }
 
-/// 所有框架共用的 API 客户端：`include_str!` 会随二进制编译进去，
-/// 运行时再展开到各框架包的目录结构里。
-const SHARED_API_CLIENT: &str = include_str!(concat!(
+/// 所有框架共用的 JSON 轮询 API 客户端。
+const SHARED_API_CLIENT_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/templates/common/src/lib/smtc2web.ts"
+));
+
+/// `--type sse` 时生成的 SSE 推送 API 客户端。
+const SHARED_API_CLIENT_SSE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/templates/common/src/lib/smtc2web.sse.ts"
 ));
 
 /// 单页应用共用的基础样式。
@@ -96,6 +130,15 @@ const fn shared_file(dest: &'static str, content: &'static str) -> TemplateFile 
     TemplateFile {
         path: dest,
         kind: FileKind::Render(content),
+        replaces: &[],
+    }
+}
+
+/// API 客户端落盘位置；内容在初始化时按 `--type` 选择。
+const fn shared_api_client(dest: &'static str) -> TemplateFile {
+    TemplateFile {
+        path: dest,
+        kind: FileKind::ApiClient,
         replaces: &[],
     }
 }
@@ -269,6 +312,8 @@ fn npx_program() -> &'static str {
 pub struct InitOutcome {
     pub dir: PathBuf,
     pub template: &'static Template,
+    /// 生成的主题数据获取方式。
+    pub theme_type: ThemeType,
     /// 脚手架是否成功执行；false 表示降级为"仅生成 smtc2web 文件"。
     pub scaffolded: bool,
     /// 实际写入的文件（相对路径）。
@@ -277,6 +322,10 @@ pub struct InitOutcome {
     pub overwritten: Vec<&'static str>,
     /// 被替换掉的原文件，已备份到此目录，用户可自行差异比较。
     pub backup_dir: Option<PathBuf>,
+    /// 本次是否成功执行了 `git init`。
+    pub git_initialized: bool,
+    /// 初始化前目录里是否已经存在 Git 仓库。
+    pub git_existing: bool,
 }
 
 /// `init` 的全部选项。
@@ -284,6 +333,8 @@ pub struct InitOptions<'a> {
     pub template: &'static Template,
     pub name: Option<&'a str>,
     pub author: Option<&'a str>,
+    /// 主题数据获取方式：SSE 或 JSON 轮询。
+    pub theme_type: ThemeType,
     /// 允许覆盖的已有文件（模板内相对路径）。
     pub overwrite: &'a [&'static str],
     /// true 时直接在目标目录执行脚手架；false 时在临时目录执行后合并，
@@ -431,6 +482,10 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         let content = match file.kind {
             FileKind::Manifest => render_manifest(&vars),
             FileKind::Render(src) => render(src, &vars),
+            FileKind::ApiClient => match opts.theme_type {
+                ThemeType::Sse => render(SHARED_API_CLIENT_SSE, &vars),
+                ThemeType::Json => render(SHARED_API_CLIENT_JSON, &vars),
+            },
         };
         std::fs::write(&dest, content)
             .map_err(|e| tf!("init.write_failed", "path" => dest.display(), "e" => e))?;
@@ -478,13 +533,19 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
     // 6. 生成 README 与 AGENTS.md（已有项目且已有同名文件时保留用户的）。
     let readme = dir.join("README.md");
     if !readme.exists() || !had_existing_project {
-        let _ = std::fs::write(&readme, render_theme_readme(template, &vars));
+        let _ = std::fs::write(
+            &readme,
+            render_theme_readme(template, &vars, opts.theme_type),
+        );
         written.push("README.md");
     }
     // AGENTS.md 不会被脚手架生成，用户也常让代理改它；只在缺失时补齐，避免重复 init 覆盖用户内容。
     let agents = dir.join("AGENTS.md");
     if !agents.exists() {
-        let _ = std::fs::write(&agents, render_theme_agents(template, &vars));
+        let _ = std::fs::write(
+            &agents,
+            render_theme_agents(template, &vars, opts.theme_type),
+        );
         written.push("AGENTS.md");
     }
     if written_gitignore {
@@ -499,14 +560,53 @@ pub fn run(dir: &Path, opts: &InitOptions<'_>) -> Result<InitOutcome, String> {
         Some(backup_root)
     };
 
+    // 8. 自动创建 Git 仓库；已有仓库时保持原样。
+    let git_existing = dir.join(".git").exists();
+    let git_initialized = if git_existing {
+        false
+    } else {
+        match init_git_repo(&dir) {
+            Ok(()) => true,
+            Err(e) => {
+                log_warn!("{}", tf!("init.git_init_failed", "e" => e));
+                false
+            }
+        }
+    };
+
     Ok(InitOutcome {
         dir,
         template,
+        theme_type: opts.theme_type,
         scaffolded,
         written,
         overwritten,
         backup_dir,
+        git_initialized,
+        git_existing,
     })
+}
+
+/// 在主题目录中执行 `git init`。失败时由调用方降级为警告，不中断初始化。
+fn init_git_repo(dir: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("git")
+        .arg("init")
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| tf!("init.exec_failed", "program" => "git", "e" => e))?;
+    if status.success() {
+        log_info!("{}", tr("init.git_initialized"));
+        Ok(())
+    } else {
+        let code = status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| tr("init.unknown_exit").to_string());
+        Err(tf!("init.exit_code", "program" => "git", "code" => code))
+    }
 }
 
 /* ======================== 脚手架 ======================== */
@@ -941,7 +1041,11 @@ impl Drop for TempDir {
 
 /* ======================== README / AGENTS.md ======================== */
 
-fn render_theme_readme(template: &'static Template, vars: &[(&str, &str)]) -> String {
+fn render_theme_readme(
+    template: &'static Template,
+    vars: &[(&str, &str)],
+    theme_type: ThemeType,
+) -> String {
     let get = |key: &str| {
         vars.iter()
             .find(|(k, _)| *k == key)
@@ -970,11 +1074,20 @@ fn render_theme_readme(template: &'static Template, vars: &[(&str, &str)]) -> St
         "install" => pm_install,
         "run" => pm_run,
         "doc" => template.doc(),
+        "api" => tr(match theme_type {
+            ThemeType::Sse => "readme.api.sse",
+            ThemeType::Json => "readme.api.json",
+        }),
+        "type" => theme_type.as_str(),
     )
 }
 
 /// 默认 AGENTS.md：给 AI 编码代理看的主题开发约定。
-fn render_theme_agents(template: &'static Template, vars: &[(&str, &str)]) -> String {
+fn render_theme_agents(
+    template: &'static Template,
+    vars: &[(&str, &str)],
+    theme_type: ThemeType,
+) -> String {
     let name = vars
         .iter()
         .find(|(k, _)| *k == "name")
@@ -987,6 +1100,11 @@ fn render_theme_agents(template: &'static Template, vars: &[(&str, &str)]) -> St
         "install" => pm_install,
         "run" => pm_run,
         "doc" => template.doc(),
+        "rules" => tr(match theme_type {
+            ThemeType::Sse => "agents.rules.sse",
+            ThemeType::Json => "agents.rules.json",
+        }),
+        "type" => theme_type.as_str(),
     )
 }
 
@@ -1212,6 +1330,7 @@ mod tests {
                 template: Template::by_id("vue").unwrap(),
                 name: Some("demo-theme"),
                 author: Some("tester"),
+                theme_type: ThemeType::Json,
                 overwrite: &[],
                 in_place: true,
                 no_scaffold: true,
@@ -1237,6 +1356,7 @@ mod tests {
                 template: Template::by_id("vue").unwrap(),
                 name: Some("demo-theme"),
                 author: Some("tester"),
+                theme_type: ThemeType::Json,
                 overwrite: &[],
                 in_place: true,
                 no_scaffold: true,
@@ -1265,6 +1385,7 @@ mod tests {
                 template: Template::by_id("vue").unwrap(),
                 name: None,
                 author: Some("tester"),
+                theme_type: ThemeType::Json,
                 overwrite: &[],
                 in_place: true,
                 no_scaffold: true,
@@ -1296,6 +1417,7 @@ mod tests {
             template,
             name: None,
             author: None,
+            theme_type: ThemeType::Json,
             overwrite,
             in_place: true,
             no_scaffold: true,
@@ -1333,6 +1455,7 @@ mod tests {
                 template: Template::by_id("vue").unwrap(),
                 name: None,
                 author: None,
+                theme_type: ThemeType::Json,
                 overwrite: &[],
                 in_place: true,
                 // 不跑真实脚手架，等价于"脚手架失败/取消"
@@ -1357,6 +1480,7 @@ mod tests {
                 template: Template::by_id("vue").unwrap(),
                 name: None,
                 author: None,
+                theme_type: ThemeType::Json,
                 overwrite: &[],
                 in_place: true,
                 no_scaffold: true,
@@ -1449,6 +1573,99 @@ mod tests {
         assert_eq!(json["name"], "my-theme");
         assert_eq!(json["scripts"]["smtc2web:dev"], "smtc2web-dev");
         assert_eq!(json["scripts"]["dev"], "vite", "原有脚本必须保留");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_theme_type_is_sse() {
+        assert_eq!(ThemeType::default(), ThemeType::Sse);
+    }
+
+    #[test]
+    fn init_selects_api_client_by_type() {
+        for (theme_type, should_have_sse) in
+            [(ThemeType::Json, false), (ThemeType::Sse, true)]
+        {
+            let dir = temp_dir(&format!("type-{}", theme_type.as_str()));
+            run(
+                &dir,
+                &InitOptions {
+                    template: Template::by_id("vue").unwrap(),
+                    name: Some("typed-theme"),
+                    author: Some("tester"),
+                    theme_type,
+                    overwrite: &[],
+                    in_place: true,
+                    no_scaffold: true,
+                    extra_args: &[],
+                },
+            )
+            .unwrap();
+
+            let client = std::fs::read_to_string(dir.join("src/lib/smtc2web.ts")).unwrap();
+            let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
+            let agents = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+            assert!(
+                client.contains("/api/now"),
+                "{} 客户端应包含 /api/now",
+                theme_type.as_str()
+            );
+            assert_eq!(
+                client.contains("EventSource"),
+                should_have_sse,
+                "{} 客户端的 EventSource 生成条件不正确",
+                theme_type.as_str()
+            );
+            assert_eq!(
+                client.contains("/api/now/stream"),
+                should_have_sse,
+                "{} 客户端的 SSE 端点生成条件不正确",
+                theme_type.as_str()
+            );
+            let api_doc = crate::i18n::tr(match theme_type {
+                ThemeType::Sse => "readme.api.sse",
+                ThemeType::Json => "readme.api.json",
+            });
+            let rules_doc = crate::i18n::tr(match theme_type {
+                ThemeType::Sse => "agents.rules.sse",
+                ThemeType::Json => "agents.rules.json",
+            });
+            assert!(
+                readme.contains(api_doc),
+                "{} 的 README 应说明对应的数据类型",
+                theme_type.as_str()
+            );
+            assert!(
+                agents.contains(rules_doc),
+                "{} 的 AGENTS.md 应说明对应的数据类型",
+                theme_type.as_str()
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn init_creates_git_repository_only_when_missing() {
+        let dir = temp_dir("git-repo");
+        let opts = InitOptions {
+            template: Template::by_id("vue").unwrap(),
+            name: None,
+            author: None,
+            theme_type: ThemeType::Json,
+            overwrite: &[],
+            in_place: true,
+            no_scaffold: true,
+            extra_args: &[],
+        };
+
+        let first = run(&dir, &opts).unwrap();
+        assert!(first.git_initialized, "首次 init 应创建 Git 仓库");
+        assert!(!first.git_existing);
+        assert!(dir.join(".git").is_dir());
+
+        let second = run(&dir, &opts).unwrap();
+        assert!(!second.git_initialized, "已有仓库时不应重复 git init");
+        assert!(second.git_existing, "第二次 init 应识别已有仓库");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
